@@ -22,8 +22,8 @@ damping does not hold the arm back behind a moving target. By default (--feedfor
 reference follows the targets and the torque it needs is computed from the fitted arm model and sent
 too (Arm._follow); --feedforward speed sends the targets as they come, with their speed. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
---push CM: when the ball has reached the line the jaw strokes that far up the table and comes back, which
-sends the ball back the way it came.
+--push CM: when the ball has reached the line the jaw strokes that far the way it faces (back along the
+ball's path), rises over the ball and returns to the line above it: the ball is sent back the way it came.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
 Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz, and the
@@ -100,8 +100,8 @@ def main() -> int:
     ap.add_argument("--no-video", action="store_true",
                     help="do not record the window (default: saved next to the log as catch_<time>.mp4)")
     ap.add_argument("--push", type=float, default=0.0, metavar="CM",
-                    help="push the ball back: when it has reached the line the jaw strokes this far up the table and "
-                         "returns (0 = only block; try 10)")
+                    help="push the ball back: when it has reached the line the jaw strokes this far the way it faces, "
+                         "lifts and returns above the ball (0 = only block; try 10)")
     ap.add_argument("--feedforward", choices=("model", "speed"), default="model",
                     help="mit: what goes with each target. model (default): a smooth reference follows the targets, and "
                          "its speed and the torque the fitted arm model needs (inertia, damping, friction, gravity; "

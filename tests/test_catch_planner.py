@@ -139,12 +139,13 @@ class PlannerSpeedTest(unittest.TestCase):
         plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_CLEAR + 0.20, -0.1], [-0.5, 0.0]), 0.3)   # a new ball up the table
         self.assertIn("tracking", [p.phase for _, p in plans])
 
-    def test_push_strokes_up_the_table_and_comes_back_the_way_it_went(self):
+    def test_push_strokes_the_way_the_jaw_faces_and_returns_over_the_ball(self):
+        from eaiproject.real_intercept import PUSH_LIFT
         for start, vel in (([0.90, 0.0], [-0.6, 0.0]), ([0.90, 0.05], [-0.6, 0.35]), ([0.90, 0.0], [-0.6, -0.4])):
             pl = InterceptPlanner(PLANE, FRAME, push=0.10)
             plans, pushes = [], []
             trk = Tracker(start, vel)
-            for i in range(int(2.4 * FPS)):
+            for i in range(int(2.6 * FPS)):
                 plans.append(pl.plan(trk.at(i / FPS), i / FPS))
                 pushes.append(pl.push_cmd)
             q, pushes = np.array([p.q for p in plans]), np.array(pushes)
@@ -155,9 +156,18 @@ class PlannerSpeedTest(unittest.TestCase):
             self.assertEqual(pushes[-1], 0.0)                                     # back at the line,
             np.testing.assert_allclose(q[-1], q[first - 1], atol=1e-12)           # in the pose it left from
             self.assertLessEqual(np.abs(np.diff(q, axis=0)).max() * FPS, 3.0 * 1.03)
-            self.assertTrue(all(p.ik_err < 0.002 for p in plans))
-            h = np.array([self.height(x) for x in q[first:first + 60]])
-            self.assertLess(np.abs(h - pl.jaw_height).max(), 0.002)               # at the catch height all the way
+            self.assertFalse(pl.way)
+            tip = np.array([pl.fingertip(x) for x in q[first - 1:]])
+            xy, h = np.array([FRAME.table_xy(p[:2]) for p in tip]), tip[:, 2] - tip[0, 2]
+            out = int(np.argmax(pushes[first - 1:]))                              # the end of the way out
+            np.testing.assert_allclose(h[:out + 1], 0.0, atol=0.002)              # out at the height it had,
+            yaw = plans[first].yaw
+            move = xy[out] - xy[0]
+            np.testing.assert_allclose(move, pushes.max() * np.array([np.cos(yaw), np.sin(yaw)]), atol=0.003)   # the way it faces
+            self.assertGreater(h.max(), PUSH_LIFT - 0.005)                        # then up,
+            away = np.linalg.norm(xy - xy[0], axis=1) > 0.015
+            back = away & (np.arange(len(h)) > int(np.flatnonzero(h > 0.045)[0]))     # once it has risen
+            self.assertGreater(h[back].min(), 0.030)                              # and back above the ball (44 mm, fingertips 20 mm up)
         pl = InterceptPlanner(PLANE, FRAME)                                       # without --push the jaw stays on the line
         for i in range(int(2.0 * FPS)):
             pl.plan(Tracker([0.90, 0.0], [-0.6, 0.0]).at(i / FPS), i / FPS)
