@@ -73,6 +73,12 @@ HOLD_KD = 0.3                             # fraction of MIT_KD while holding
 VEL_TC = 0.06                             # s: the target's speed is smoothed over this before it is sent (MIT).
 #   The plain tick-to-tick difference turns a target that wanders by 1 deg into +-1 rad/s, 8 Nm kicks
 #   through kd (28 Nov: the arm jerked sideways near the crossing); smoothed, a sustained move keeps its speed.
+DYNAMICS_PATH = ROOT / "config/arm_dynamics.json"    # the fitted joint parameters (./rig sysid-fit), for Dynamics
+REF_HZ = 10.0                             # Hz: how fast the reference follows the target (model feed-forward).
+#   Faster follows closer and passes more of the target's wander on as torque (28 Nov targets, simulated: the
+#   jaw's worst distance at the ball's arrival 25 / 15 / 9 mm at 6 / 10 / 16 Hz, 30 mm without the model)
+REF_ACC = np.array([40.0, 30.0, 30.0, 60.0, 60.0, 60.0])   # rad/s^2: the reference's acceleration limit, about what
+#   the torque caps allow (cap / inertia, less gravity). One scale for all joints: a straight move stays straight.
 HOLD_AFTER = 0.3                          # s of unchanged target before it applies
 
 
@@ -375,6 +381,37 @@ class Gravity:
         return self.d.qfrc_bias[self.dadr].copy()
 
 
+class Dynamics(Gravity):
+    """The torque a motion needs, from the arm model and the fitted joint parameters (sysid):
+
+        tau = M(q) a + c(q, v) + g(q) + rotor inertia * a + damping * v + friction * sign(v)
+
+    M, c (the joints' coupling) and g are the model's; rotor inertia, damping and friction are the fit's
+    (config/arm_dynamics.json, the sim_params.json of ./rig sysid-fit). Called with q alone: gravity."""
+    FRICTION_V = 0.1                      # rad/s: below it the friction term goes linearly to zero
+
+    def __init__(self, path=DYNAMICS_PATH):
+        super().__init__()
+        joints = json.loads(Path(path).read_text())["joints"]
+        get = lambda k: np.array([joints[f"joint{i}"][k] for i in range(1, 7)], float)
+        self.rotor, self.damping, self.friction = get("armature"), get("damping"), get("frictionloss")
+        self.rotor = self.rotor - self.m.dof_armature[self.dadr]          # M already holds the model's own
+
+    def __call__(self, q, v=None, a=None) -> np.ndarray:
+        if v is None:
+            return super().__call__(q)
+        v, a = np.asarray(v, float), np.asarray(a, float)
+        self.d.qpos[self.qadr] = q
+        self.d.qvel[:] = 0.0
+        self.d.qvel[self.dadr] = v
+        self.mj.mj_forward(self.m, self.d)
+        acc, ma = np.zeros(self.m.nv), np.zeros(self.m.nv)
+        acc[self.dadr] = a
+        self.mj.mj_mulM(self.m, self.d, ma, acc)
+        return (ma[self.dadr] + self.d.qfrc_bias[self.dadr] + self.rotor * a + self.damping * v
+                + self.friction * np.clip(v / self.FRICTION_V, -1.0, 1.0))
+
+
 class Arm:
     """The six arm motors, in the motors' position mode (control="position") or in MIT mode with the
     simulation's PD gains and gravity feed-forward (control="mit"). Angles are MODEL angles; the
@@ -395,7 +432,11 @@ class Arm:
         self.t_move = None                                # when the target last changed (MIT: HOLD_KD)
         self.velocity = 1.0                               # share of the target's speed sent with it (MIT)
         self.last_v = np.zeros(6)                         # the speed sent with the last target (rad/s)
+        self.last_tau = np.zeros(6)                       # the torque sent with it (N m)
         self.v = np.zeros(6)                              # the target's speed, smoothed over VEL_TC (rad/s)
+        self.ref_hz = REF_HZ
+        self.dynamics = None                              # a Dynamics: model feed-forward (see _follow)
+        self.r, self.rv, self.target = None, np.zeros(6), None     # the reference (angle, speed) and what it follows
         self.ff = 1.0                                     # gravity feed-forward scale (MIT)
         self.torque_orig: dict[int, float] = {}           # limit_torque before the run (MIT), restored on release
         self.gravity = Gravity() if control == "mit" else None
@@ -472,12 +513,14 @@ class Arm:
             self._send_mit(q)
         return q
 
-    def _send_mit(self, q, kd_scale: float = 1.0, qd=None) -> None:
-        """One MIT command per joint: target angle, its speed `qd` (rad/s, default 0), gravity torque.
+    def _send_mit(self, q, kd_scale: float = 1.0, qd=None, tau=None) -> None:
+        """One MIT command per joint: target angle, its speed `qd` (rad/s, default 0), torque `tau`
+        (default: gravity at q).
         The motor's law is kp (q - angle) + kd (qd - speed) + torque: with qd = 0 the damping brakes
         every move and the joint runs kd / kp x speed behind (0.1 s: 17 deg at 3 rad/s); with the
         target's own speed it only damps the difference."""
-        tau = self.ff * self.gravity(q)
+        tau = self.ff * (self.gravity(q) if tau is None else tau)
+        self.last_tau = np.asarray(tau, float)
         self.last_v = np.zeros(6) if qd is None else np.asarray(qd, float)
         for i, (m, v) in enumerate(zip(ARM_IDS, self._motor(q))):
             self.rs.mit(m, float(v), float(MIT_KP[i]), float(kd_scale * MIT_KD[i]), float(self.last_v[i]), float(tau[i]))
@@ -497,8 +540,55 @@ class Arm:
         q = np.array([fb[m].pos if m in fb else np.nan for m in ARM_IDS])
         return self.cfg.to_model(q)
 
+    def _advance(self, dt: float) -> np.ndarray:
+        """Move the reference for dt towards the target: a critically damped second-order follower, the
+        same for every joint, its acceleration within REF_ACC, its speed within `speed` and within what
+        still lets it stop before the target (each by one scale for all joints). Returns its mean angle over dt."""
+        w, n = 2 * np.pi * self.ref_hz, max(int(np.ceil(dt / 0.001)), 1)
+        h, mean = dt / n, np.zeros(6)
+        for _ in range(n):
+            a = w * w * (self.target - self.r) - 2 * w * self.rv
+            a = a / max(1.0, float(np.abs(a / REF_ACC).max()))
+            self.rv = self.rv + h * a
+            self.rv = self.rv / max(1.0, float(np.abs(self.rv).max()) / self.speed)
+            # never faster than it can still stop before the target: v^2 <= 2 a d, in units of REF_ACC
+            d, v = float(np.abs((self.target - self.r) / REF_ACC).max()), float(np.abs(self.rv / REF_ACC).max())
+            if v * v > 2 * d:
+                self.rv = self.rv * (np.sqrt(2 * d) / v)
+            self.r = self.r + h * self.rv
+            mean += self.r / n
+        return mean
+
+    def _follow(self, q, now: float) -> None:
+        """Model feed-forward. The targets do not go to the motors as they come: a smooth reference follows
+        them, and what is sent is that reference over the coming tick (the command is held that long):
+        its mean angle, its mean speed, and the torque the model needs for them and for its mean
+        acceleration (Dynamics). The motors' gains then only correct what the model gets wrong."""
+        tick = 1.0 / RATE
+        if self.r is None or self.last is None or self.t_last is None:       # a new motion starts from rest, where the arm is
+            self.r, self.rv = np.array(q if self.last is None else self.last, float), np.zeros(6)
+        else:
+            tick = min(now - self.t_last, 2.0 / RATE)
+            if tick > 0:
+                self._advance(tick)                      # where the reference is now (it followed the last target)
+            else:
+                tick = 1.0 / RATE
+        if self.target is None or self.t_move is None or float(np.abs(q - self.target).max()) > 1e-6:
+            self.t_move = now
+        self.target = np.array(q, float)
+        r0, v0 = self.r, self.rv
+        mean = self._advance(tick)                       # the coming tick, as planned now
+        vel, acc = (self.r - r0) / tick, (self.rv - v0) / tick
+        self.r, self.rv = r0, v0                         # (not there yet: the next command moves it by the real time)
+        mean = np.clip(mean, LIMITS[:, 0], LIMITS[:, 1])
+        self.last, self.t_last = mean, now
+        self._send_mit(mean, HOLD_KD if now - self.t_move > HOLD_AFTER else 1.0, vel, self.dynamics(mean, vel, acc))
+
     def command(self, q) -> None:
         q = self.cfg.within(q, self.last)
+        if self.control == "mit" and self.dynamics is not None:
+            self._follow(q, time.monotonic())
+            return
         if self.control == "mit":
             now = time.monotonic()
             if self.last is None or self.t_last is None:
@@ -604,10 +694,11 @@ class Arm:
 
 @contextmanager
 def powered(cfg: ArmConfig | None = None, rs=None, speed: float = SPEED, ask=None, grip: float | None = None,
-            control: str = "position", velocity: float = 1.0):
+            control: str = "position", velocity: float = 1.0, dynamics: bool = False, ref_hz: float = REF_HZ):
     """ENTER -> power on -> initial pose -> the caller's work -> initial pose -> rest pose -> release.
     `control`: "position" (the motors' position mode) or "mit" (see MIT_KP / Arm). `velocity`: the share
     of each target's speed sent with it in MIT control (Arm._send_mit; 0 = position targets only).
+    `dynamics`: MIT control with the model feed-forward of the fitted parameters instead (Arm._follow).
     Without recorded poses it starts and ends where the arm was resting. `grip` (motor rad): at the
     initial pose the gripper opens to it and stays powered until the release (None: not touched).
 
@@ -620,6 +711,9 @@ def powered(cfg: ArmConfig | None = None, rs=None, speed: float = SPEED, ask=Non
     cfg, ask = cfg or load(), ask or input
     arm = Arm(cfg, rs, speed, gripper=grip is not None, control=control)
     arm.velocity = velocity
+    if dynamics and control == "mit":
+        arm.dynamics = arm.gravity = Dynamics()
+        arm.ref_hz = ref_hz
     working, rest = False, None
     try:
         ask("Arm clear? ENTER powers it (Ctrl+C holds it, a second Ctrl+C drops it)... ")

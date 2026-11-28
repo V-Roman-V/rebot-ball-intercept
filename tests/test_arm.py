@@ -327,6 +327,53 @@ class LimitsTest(unittest.TestCase):
         a.command(q + step)
         np.testing.assert_allclose(a.last_v, 0.0, atol=1e-9)
 
+    def test_model_torque_matches_the_identification_model(self):
+        """Dynamics (the arm's model + the fitted joint parameters) against MuJoCo's inverse dynamics of the
+        identification model with the same parameters."""
+        import copy
+        import mujoco
+        from eaiproject.sysid.model import ArmModel, SimParams
+        am, fit, dyn = ArmModel(), SimParams.load(arm.DYNAMICS_PATH), arm.Dynamics()
+        m = copy.copy(am.m)
+        fit.apply_to(m)
+        m.opt.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT
+        d = mujoco.MjData(m)
+        rng = np.random.default_rng(3)
+        for _ in range(5):
+            q = np.radians([-8.0, 90, 19, 38, 10, 6]) + rng.uniform(-0.4, 0.4, 6)
+            v, a = rng.uniform(0.5, 2.0, 6) * rng.choice([-1, 1], 6), rng.uniform(-30, 30, 6)
+            d.qpos[:] = m.qpos0
+            d.qpos[am.qadr], d.qvel[am.dadr], d.qacc[am.dadr] = q, v, a
+            mujoco.mj_inverse(m, d)
+            np.testing.assert_allclose(dyn(q, v, a), d.qfrc_inverse[am.dadr], atol=0.35)
+        np.testing.assert_allclose(dyn(q), arm.Gravity()(q), atol=1e-9)
+
+    def test_model_feedforward_follows_a_target_smoothly(self):
+        """A target step: the reference reaches it without passing it, within the speed and acceleration
+        limits; what is sent is the reference's angle, speed and model torque; at rest, gravity alone."""
+        sent = []
+        bus = FakeBus(np.radians([0.0, 60, 30, 0, 0, 0]))
+        bus.mit = lambda m, pos, kp, kd, vel=0.0, tau=0.0: sent.append((pos, vel, tau))
+        a = arm.Arm(arm.ArmConfig(), bus, speed=3.0, control="mit")
+        a.dynamics = a.gravity = arm.Dynamics()
+        q0 = np.radians([0.0, 60, 30, 0, 0, 0])
+        q1 = q0 + np.radians([20.0, 0, -10, 0, 5, 0])
+        a.last, a.t_last = q0.copy(), None
+        rows = []
+        for i in range(60):
+            a._follow(q1 if i else q0, i / 60)
+            rows.append(np.array(sent[-6:]))
+        R = np.array(rows)                                                      # ticks x joints x (angle, speed, torque)
+        np.testing.assert_allclose(R[-1, :, 0], q1, atol=1e-3)
+        np.testing.assert_allclose(R[-1, :, 1], 0.0, atol=0.01)
+        np.testing.assert_allclose(R[-1, :, 2], arm.Gravity()(R[-1, :, 0]), atol=0.05)
+        self.assertTrue(np.all(np.diff(R[:, 0, 0]) >= -1e-3) and R[:, 0, 0].max() <= q1[0] + np.radians(0.05))   # not past it
+        self.assertLessEqual(np.abs(R[:, :, 1]).max(), 3.0 + 1e-9)
+        self.assertTrue(np.all(np.abs(np.diff(R[:, :, 1], axis=0)) * 60 <= arm.REF_ACC * 1.2))            # (tick means)
+        self.assertGreater(np.abs(R[:10, 0, 2]).max(), 3.0)                     # joint 1 gets the torque to start moving
+        ratio = (R[5, :, 0] - q0)[[0, 2, 4]] / (q1 - q0)[[0, 2, 4]]
+        np.testing.assert_allclose(ratio, ratio[0], atol=1e-6)                  # all joints the same share of the way
+
     def test_a_target_beyond_a_limit_is_clipped(self):
         T = self.moves(np.radians([0.0, 30, 30, 0, 0, 0]), np.array([3.0, -0.5, 3.3, 2.0, -2.0, 0.0]))
         np.testing.assert_allclose(T[-1], [2.8, -0.2, 3.14, 1.57, -1.57, 0.0], atol=1e-9)
