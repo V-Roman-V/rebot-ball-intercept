@@ -299,6 +299,24 @@ class LimitsTest(unittest.TestCase):
         T = np.degrees(self.moves(self.TURNED, np.radians([-92.8, 30, 30, 0, 0, 0.0]), cfg)[:, 5])   # level gripper
         self.assertAlmostEqual(T[-1], 212.8, places=6)                          # 1.3 deg from where it is, in the motor's turn
 
+    def test_mit_targets_carry_their_speed(self):
+        """A moving target goes out with its speed, a resting one with none; `velocity` scales it."""
+        sent = []
+        bus = FakeBus(np.radians([0.0, 30, 30, 0, 0, 0]))
+        bus.mit = lambda m, pos, kp, kd, vel=0.0, tau=0.0: sent.append((m, pos, vel))
+        a = arm.Arm(arm.ArmConfig(), bus, speed=3.0, control="mit")
+        q = np.radians([0.0, 30, 30, 0, 0, 0])
+        a.last, a.t_last = q.copy(), None
+        step = np.array([0.01, 0, -0.005, 0, 0, 0])
+        a.command(q + step)
+        np.testing.assert_allclose(a.last_v, step * arm.RATE, atol=1e-9)
+        self.assertAlmostEqual(dict((m, v) for m, _, v in sent[-6:])[1], 0.01 * arm.RATE, places=9)
+        a.command(q + step)                                                     # the target stopped
+        np.testing.assert_allclose(a.last_v, 0.0, atol=1e-9)
+        a.velocity = 0.0
+        a.command(q)
+        np.testing.assert_allclose(a.last_v, 0.0, atol=1e-9)
+
     def test_a_target_beyond_a_limit_is_clipped(self):
         T = self.moves(np.radians([0.0, 30, 30, 0, 0, 0]), np.array([3.0, -0.5, 3.3, 2.0, -2.0, 0.0]))
         np.testing.assert_allclose(T[-1], [2.8, -0.2, 3.14, 1.57, -1.57, 0.0], atol=1e-9)

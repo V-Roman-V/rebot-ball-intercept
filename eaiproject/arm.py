@@ -390,6 +390,8 @@ class Arm:
         self.turns = np.zeros(6)                          # whole turns each motor counts on top of its joint's angle (rad)
         self.t_last = None                                # when it was sent (MIT speed limit)
         self.t_move = None                                # when the target last changed (MIT: HOLD_KD)
+        self.velocity = 1.0                               # share of the target's speed sent with it (MIT)
+        self.last_v = np.zeros(6)                         # the speed sent with the last target (rad/s)
         self.ff = 1.0                                     # gravity feed-forward scale (MIT)
         self.torque_orig: dict[int, float] = {}           # limit_torque before the run (MIT), restored on release
         self.gravity = Gravity() if control == "mit" else None
@@ -466,10 +468,15 @@ class Arm:
             self._send_mit(q)
         return q
 
-    def _send_mit(self, q, kd_scale: float = 1.0) -> None:
+    def _send_mit(self, q, kd_scale: float = 1.0, qd=None) -> None:
+        """One MIT command per joint: target angle, its speed `qd` (rad/s, default 0), gravity torque.
+        The motor's law is kp (q - angle) + kd (qd - speed) + torque: with qd = 0 the damping brakes
+        every move and the joint runs kd / kp x speed behind (0.1 s: 17 deg at 3 rad/s); with the
+        target's own speed it only damps the difference."""
         tau = self.ff * self.gravity(q)
+        self.last_v = np.zeros(6) if qd is None else np.asarray(qd, float)
         for i, (m, v) in enumerate(zip(ARM_IDS, self._motor(q))):
-            self.rs.mit(m, float(v), float(MIT_KP[i]), float(kd_scale * MIT_KD[i]), 0.0, float(tau[i]))
+            self.rs.mit(m, float(v), float(MIT_KP[i]), float(kd_scale * MIT_KD[i]), float(self.last_v[i]), float(tau[i]))
         self._flush()
 
     def _flush(self) -> None:
@@ -489,7 +496,7 @@ class Arm:
     def command(self, q) -> None:
         q = self.cfg.within(q, self.last)
         if self.control == "mit":
-            now = time.monotonic()
+            now, qd = time.monotonic(), None
             if self.last is not None:
                 # MIT mode has no firmware speed limit: this is the backstop. The whole step is scaled
                 # (never joint by joint), so a limited target stays on the straight joint-space line to
@@ -500,10 +507,11 @@ class Arm:
                 if worst > self.speed * dt:
                     step *= self.speed * dt / worst
                 q = self.last + step
+                qd = self.velocity * step / dt           # the target's speed over this step (at most `speed`)
             if self.last is None or self.t_move is None or float(np.abs(q - self.last).max()) > 1e-6:
                 self.t_move = now
             self.last, self.t_last = q, now
-            self._send_mit(q, HOLD_KD if now - self.t_move > HOLD_AFTER else 1.0)
+            self._send_mit(q, HOLD_KD if now - self.t_move > HOLD_AFTER else 1.0, qd)
             return
         self.last = q
         for m, v in zip(ARM_IDS, self._motor(q)):
@@ -589,9 +597,10 @@ class Arm:
 
 @contextmanager
 def powered(cfg: ArmConfig | None = None, rs=None, speed: float = SPEED, ask=None, grip: float | None = None,
-            control: str = "position"):
+            control: str = "position", velocity: float = 1.0):
     """ENTER -> power on -> initial pose -> the caller's work -> initial pose -> rest pose -> release.
-    `control`: "position" (the motors' position mode) or "mit" (see MIT_KP / Arm).
+    `control`: "position" (the motors' position mode) or "mit" (see MIT_KP / Arm). `velocity`: the share
+    of each target's speed sent with it in MIT control (Arm._send_mit; 0 = position targets only).
     Without recorded poses it starts and ends where the arm was resting. `grip` (motor rad): at the
     initial pose the gripper opens to it and stays powered until the release (None: not touched).
 
@@ -603,6 +612,7 @@ def powered(cfg: ArmConfig | None = None, rs=None, speed: float = SPEED, ask=Non
     never runs)."""
     cfg, ask = cfg or load(), ask or input
     arm = Arm(cfg, rs, speed, gripper=grip is not None, control=control)
+    arm.velocity = velocity
     working, rest = False, None
     try:
         ask("Arm clear? ENTER powers it (Ctrl+C holds it, a second Ctrl+C drops it)... ")

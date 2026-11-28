@@ -17,7 +17,8 @@ measured slowdown (real_intercept.crossing).
 intercept line instead of letting a limit cut the targets, so the jaw keeps its height.
 --control mit (default): the motors' MIT mode with the simulation's PD gains and gravity feed-forward,
 the controller of the system-identification run, so its fitted sim parameters describe this arm; the
-torque is capped in the motors. --control position: the motors' own position mode and current cap.
+torque is capped in the motors. Each target goes out with its speed (--velocity), so the motors'
+damping does not hold the arm back behind a moving target. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
@@ -59,6 +60,9 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
+    ap.add_argument("--velocity", type=float, default=1.0,
+                    help="mit: share of the target's speed sent with each target, 0 .. 1 (1: the arm follows a moving "
+                         "target closely; 0: position targets only, it runs about 0.1 s behind)")
     ap.add_argument("--joint-speed", type=float, default=3.0,
                     help="fastest joint motion the planner asks for (rad/s); the arm's own limit is set 25 %% above it")
     args = ap.parse_args()
@@ -89,12 +93,13 @@ def main() -> int:
     planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed)
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
-    log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "q_meas", "phase")}
+    log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "q_meas", "phase")}
     rolls, tip = [], Fingertip()          # per roll: time, ball y at the line, jaw y, ball speed, crossing seen (1) or predicted (0)
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
     try:
         print(f"control: {args.control}", flush=True)
-        with arm_mod.powered(speed=BACKSTOP * args.joint_speed, grip=args.grip or None, control=args.control) as arm:
+        with arm_mod.powered(speed=BACKSTOP * args.joint_speed, grip=args.grip or None, control=args.control,
+                             velocity=min(max(args.velocity, 0.0), 1.0)) as arm:
             arm.go(planner.plan(trk, time.monotonic()).q)          # the waiting pose at the intercept line
             trk.reset()
             planner.reset()
@@ -124,6 +129,7 @@ def main() -> int:
                 log["jaw"].append(p.jaw)
                 log["q"].append(p.q)
                 log["q_sent"].append(arm.last.copy())
+                log["qd_sent"].append(arm.last_v.copy())
                 log["q_meas"].append(arm.measured() if args.control == "mit" else np.full(6, np.nan))
                 log["phase"].append(PHASES.index(p.phase))
                 if p.phase == "tracking":
