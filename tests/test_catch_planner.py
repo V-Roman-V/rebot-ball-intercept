@@ -139,6 +139,30 @@ class PlannerSpeedTest(unittest.TestCase):
         plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_CLEAR + 0.20, -0.1], [-0.5, 0.0]), 0.3)   # a new ball up the table
         self.assertIn("tracking", [p.phase for _, p in plans])
 
+    def test_push_strokes_up_the_table_and_comes_back_the_way_it_went(self):
+        for start, vel in (([0.90, 0.0], [-0.6, 0.0]), ([0.90, 0.05], [-0.6, 0.35]), ([0.90, 0.0], [-0.6, -0.4])):
+            pl = InterceptPlanner(PLANE, FRAME, push=0.10)
+            plans, pushes = [], []
+            trk = Tracker(start, vel)
+            for i in range(int(2.4 * FPS)):
+                plans.append(pl.plan(trk.at(i / FPS), i / FPS))
+                pushes.append(pl.push_cmd)
+            q, pushes = np.array([p.q for p in plans]), np.array(pushes)
+            first = int(np.argmax(pushes > 0))
+            self.assertEqual(plans[first].phase, "arrived")                       # only once the ball is at the line
+            self.assertGreater(pushes.max(), 0.035)                               # as far as the arm reaches there, 10 cm at most
+            self.assertLessEqual(pushes.max(), 0.10 + 1e-9)
+            self.assertEqual(pushes[-1], 0.0)                                     # back at the line,
+            np.testing.assert_allclose(q[-1], q[first - 1], atol=1e-12)           # in the pose it left from
+            self.assertLessEqual(np.abs(np.diff(q, axis=0)).max() * FPS, 3.0 * 1.03)
+            self.assertTrue(all(p.ik_err < 0.002 for p in plans))
+            h = np.array([self.height(x) for x in q[first:first + 60]])
+            self.assertLess(np.abs(h - pl.jaw_height).max(), 0.002)               # at the catch height all the way
+        pl = InterceptPlanner(PLANE, FRAME)                                       # without --push the jaw stays on the line
+        for i in range(int(2.0 * FPS)):
+            pl.plan(Tracker([0.90, 0.0], [-0.6, 0.0]).at(i / FPS), i / FPS)
+        self.assertEqual(pl.push_cmd, 0.0)
+
     def test_no_ball_or_a_receding_ball_does_not_move_the_jaw(self):
         pl = InterceptPlanner(PLANE, FRAME)
         for trk in (Tracker(), Tracker([0.5, 0.2], [0.7, 0.0])):

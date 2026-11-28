@@ -22,6 +22,8 @@ damping does not hold the arm back behind a moving target. By default (--feedfor
 reference follows the targets and the torque it needs is computed from the fitted arm model and sent
 too (Arm._follow); --feedforward speed sends the targets as they come, with their speed. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
+--push CM: when the ball has reached the line the jaw strokes that far up the table and comes back, which
+sends the ball back the way it came.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
 Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz.
@@ -62,6 +64,9 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
+    ap.add_argument("--push", type=float, default=0.0, metavar="CM",
+                    help="push the ball back: when it has reached the line the jaw strokes this far up the table and "
+                         "returns (0 = only block; try 10)")
     ap.add_argument("--feedforward", choices=("model", "speed"), default="model",
                     help="mit: what goes with each target. model (default): a smooth reference follows the targets, and "
                          "its speed and the torque the fitted arm model needs (inertia, damping, friction, gravity; "
@@ -99,7 +104,8 @@ def main() -> int:
         print(f"  CHECK: {w}", flush=True)
     calib = camera_calib(cam, res)
     trk, clock = make_tracker(calib, rig_map), HostClock()
-    planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed)
+    planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed,
+                               push=min(max(args.push, 0.0), 20.0) / 100)
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
     log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase", "frame")}

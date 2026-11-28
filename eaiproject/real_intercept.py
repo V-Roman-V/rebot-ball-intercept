@@ -29,6 +29,7 @@ DEFAULT_HSV = ((5, 120, 120), (25, 255, 255))
 ROLL_WAIT, ROLL_NEAR = 0.2, 0.55             # s, m: a ball that starts toward the arm farther than ROLL_NEAR from the
 #   line is followed only after ROLL_WAIT: its first motion is the hand letting it go, not yet its roll
 #   (28 Nov: the first crossing predictions were 25-81 cm off). Nearer than that there is no time to wait.
+PUSH_HOLD = 0.15                             # s: the jaw stays at the end of its push stroke this long (the arm catches up)
 ROLL_CLEAR = 0.10                            # m: after a ball reached the line, the next one is followed only once a ball
 #   is seen further than ROLL_CLEAR before the line: a caught ball creeping on at the jaw, or found again there
 #   after being hidden, is not a new roll
@@ -192,10 +193,15 @@ class InterceptPlanner:
     def __init__(self, plane, frame: rig_calib.TableFrame, mode: str = "forward",
                  max_lateral_speed: float = 0.6, max_yaw_rate: float = 1.5,
                  max_y: float = 0.30, max_yaw: float = 0.6, hover: float = 0.015, jaw_height: float | None = None,
-                 max_joint_speed: float = 3.0, max_hover_speed: float = 0.15):
+                 max_joint_speed: float = 3.0, max_hover_speed: float = 0.15, push: float = 0.0,
+                 max_push_speed: float = 1.0):
         """jaw_height: fingertips above the table at the catch (m); None = the sim's (20 mm, forward mode).
         max_y: reach along the line (+-0.30 m is reachable at catch height with any jaw heading).
-        plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame)."""
+        plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame).
+        push: when the ball has reached the line, the jaw strokes this far up the table (m) at the catch
+        height, as fast as max_push_speed and the joint limit allow, waits PUSH_HOLD there and comes
+        back to the line: the ball is sent back up the table. 0 = it only blocks."""
+        self.push, self.v_push = push, max_push_speed
         self.env = BallInterceptEnv(mode, jaw_height=jaw_height)
         self.plane, self.frame = plane, frame
         self.gate_x, self.jaw_height = self.env.gate_x, self.env.jaw_height
@@ -213,6 +219,8 @@ class InterceptPlanner:
         (after the move to plan().q); to bring a jaw back from elsewhere use recentre()."""
         self.q_cmd = self.q_home.copy()
         self.y_cmd, self.yaw_cmd, self.hover_cmd, self.t_last = 0.0, 0.0, self.hover, None
+        self.push_cmd, self.stroke, self.t_out = 0.0, False, None    # the jaw's stroke up the table: how far, going out, out since
+        self.way = []                                                # the commands of the way out, for the way back
         self.recentring, self.t_approach = False, None       # t_approach: since when a ball comes toward the arm
         self.caught = False                                  # a ball reached the line and is still at it (ROLL_CLEAR)
         self.env.data.qpos[self.env.arm_qadr] = self.q_home
@@ -224,31 +232,37 @@ class InterceptPlanner:
     def home_jaw(self) -> np.ndarray:
         return self.jaw_target(0.0, self.hover)
 
-    def jaw_target(self, y, hover):
-        """Arm-frame fingertip target on the intercept line at table y, `hover` above the catch height."""
-        return self.frame.line_point(self.plane, y, self.jaw_height + hover, self.gate_x)
+    def jaw_target(self, y, hover, push: float = 0.0):
+        """Arm-frame fingertip target at table y, `hover` above the catch height, `push` up the table from
+        the intercept line."""
+        return self.frame.line_point(self.plane, y, self.jaw_height + hover, self.gate_x + push)
 
     def line_point(self, y, dz: float = 0.0) -> np.ndarray:
         """Arm-frame point of the intercept line at table y, `dz` above the table (for drawing)."""
         return self.frame.line_point(self.plane, y, dz, self.gate_x)
 
-    def _advance(self, y_goal: float, yaw_goal: float, hover_goal: float, dt: float) -> None:
+    def _advance(self, y_goal: float, yaw_goal: float, hover_goal: float, dt: float, push_goal: float = 0.0) -> None:
         """Move the command toward the goals: task-space rate limits, then a shorter step if a joint
         would exceed max_joint_speed. The command and q_cmd always agree."""
         if dt <= 0.0:
             return
         step = np.array([np.clip(y_goal - self.y_cmd, -self.v_lat * dt, self.v_lat * dt),
                          np.clip(yaw_goal - self.yaw_cmd, -self.w_yaw * dt, self.w_yaw * dt),
-                         np.clip(hover_goal - self.hover_cmd, -self.v_hover * dt, self.v_hover * dt)])
+                         np.clip(hover_goal - self.hover_cmd, -self.v_hover * dt, self.v_hover * dt),
+                         np.clip(push_goal - self.push_cmd, -self.v_push * dt, self.v_push * dt)])
         if not np.any(step):
             return
-        cmd0, limit, frac = np.array([self.y_cmd, self.yaw_cmd, self.hover_cmd]), self.w_joint * dt, 1.0
+        cmd0, limit, frac = np.array([self.y_cmd, self.yaw_cmd, self.hover_cmd, self.push_cmd]), self.w_joint * dt, 1.0
         for _ in range(4):
-            y, yaw, hover = cmd0 + frac * step
-            q = self.env.ik_jaw(*self.jaw_target(y, hover), yaw=yaw + self.turn, q0=self.q_cmd, iters=40)
+            y, yaw, hover, push = cmd0 + frac * step
+            target = self.jaw_target(y, hover, push)
+            q = self.env.ik_jaw(*target, yaw=yaw + self.turn, q0=self.q_cmd, iters=40)
             worst = float(np.abs(q - self.q_cmd).max())
+            if step[3] > 0.0 and self.env.jaw_error(q, *target) > 0.002:
+                return                                   # the stroke has reached as far as the arm does here
             if worst <= limit * 1.02:
                 self.y_cmd, self.yaw_cmd, self.hover_cmd, self.q_cmd = float(y), float(yaw), float(hover), q
+                self.push_cmd = float(push)
                 return
             frac *= 0.9 * limit / worst
         # no step along the line is slow enough (the IK changed branch): stay; the command keeps its pose
@@ -268,6 +282,7 @@ class InterceptPlanner:
         if approaching:
             pos = self.frame.table_xy(st.pos)
             if dist < -0.05 or self.caught:
+                self.stroke = self.stroke or (self.push > 0.0 and not self.caught)     # a ball just reached the line
                 phase, self.caught = "arrived", True
             elif dist < ROLL_NEAR or now - self.t_approach >= ROLL_WAIT:
                 phase, self.recentring = "tracking", False
@@ -278,9 +293,21 @@ class InterceptPlanner:
         if phase == "home" and self.recentring:
             y_goal, yaw_goal = 0.0, 0.0
             self.recentring = abs(self.y_cmd) > 1e-4 or abs(self.yaw_cmd) > 1e-4
-        if phase != "arrived":
+        if self.stroke or self.way:                          # the push: out, PUSH_HOLD there, back to the line
+            was = self.push_cmd
+            if self.stroke and self.t_out is None:
+                self.way.append((self.push_cmd, self.hover_cmd, self.q_cmd.copy()))
+                self._advance(self.y_cmd, self.yaw_cmd, 0.0, dt, self.push)
+                if dt > 0.0 and self.push_cmd <= was:    # as far as asked, or as far as the arm reaches here
+                    self.t_out = now
+            elif self.stroke:
+                self.stroke = now - self.t_out < PUSH_HOLD
+            elif dt > 0.0 and self.way:                  # back the way it came: the same poses, the same joint speeds
+                self.t_out = None
+                self.push_cmd, self.hover_cmd, self.q_cmd = self.way.pop()
+        elif phase != "arrived":
             self._advance(y_goal, yaw_goal, hover_goal, dt)
-        jaw = self.jaw_target(self.y_cmd, self.hover_cmd)
+        jaw = self.jaw_target(self.y_cmd, self.hover_cmd, self.push_cmd)
         err = self.env.jaw_error(self.q_cmd, *jaw)
         return Plan(self.q_cmd.copy(), jaw, self.yaw_cmd, cross, t_cross, err, phase, self.y_cmd)
 
