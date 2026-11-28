@@ -262,7 +262,9 @@ def main() -> int:
         if log["t"]:
             log_dir.mkdir(parents=True, exist_ok=True)
             out = log_dir / f"catch_{stamp}.npz"
-            np.savez(out, **{k: np.array(v) for k, v in log.items()}, plane=plane, rolls=np.array(rolls).reshape(-1, 5))
+            np.savez(out, **{k: np.array(v) for k, v in log.items()}, plane=plane, rolls=np.array(rolls).reshape(-1, 5),
+                     cam_K=np.asarray(cam.K, float), cam_rvec=np.asarray(res.rvec, float).ravel(),
+                     cam_tvec=np.asarray(res.tvec, float).ravel())      # the camera, for ./rig replay's view
             if rolls:
                 R = np.array(rolls)
                 off, reach = np.abs(R[:, 2] - R[:, 1]), np.abs(R[:, 1]) <= planner.max_y + JAW_HALF
