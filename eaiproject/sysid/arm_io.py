@@ -64,6 +64,7 @@ class RealArm:
         # motor reading = model angle + offset (rad); applied to every read and every command
         self.offset = np.zeros(N) if offset is None else np.asarray(offset, float)
         self.orig: dict[int, dict] = {}
+        self.t_sent = float("inf")              # when the last command went out
         self.enabled = False
 
     @property
@@ -149,13 +150,15 @@ class RealArm:
 
     def command(self, q, qd, kp, kd, tau) -> Feedback:
         rs = self.rs
-        # Empty the receive queue first, so that the replies read below are this cycle's. Without it
-        # every frame left over (a reply after the 4 ms wait, any other frame) stayed queued for good,
-        # and the logged feedback fell behind by ~1.2 ms per second of run (27 Nov 2026: 180 ms after
-        # 2.5 min), which a fit then explained as delay and rotor inertia.
+        # Empty the receive queue first: what is in it are the replies to the previous command that came
+        # after its 4 ms wait (on macOS the adapter delivers them in 1 ms steps, 3 or 4 ms after the send).
+        # They are the joint's state one cycle ago at most and are used as such, with the time they were
+        # read. Left queued instead, they pile up: the logged feedback fell behind by ~1.2 ms per second
+        # of run (27 Nov 2026: 180 ms after 2.5 min), which a fit then explained as delay and rotor inertia.
         while (m := rs.bus.recv(0.0)) is not None:
             rs._handle(m)
         t_send = time.monotonic()
+        t_prev, self.t_sent = min(self.t_sent, t_send), t_send
         for j, mid in enumerate(MOTOR_IDS):
             rs.mit(mid, float(q[j] + self.offset[j]), float(kp[j]), float(kd[j]), float(qd[j]), float(tau[j]))
         got: set[int] = set()
@@ -170,7 +173,7 @@ class RealArm:
         fb = _empty()
         for j, mid in enumerate(MOTOR_IDS):
             f = rs.last_fb.get(mid)
-            if f is not None and f.t >= t_send:
+            if f is not None and f.t >= t_prev:          # a reply to this command or to the previous one
                 fb.q[j], fb.v[j], fb.tau[j], fb.temp[j], fb.fault[j], fb.t[j] = (f.pos - self.offset[j], f.vel, f.tau,
                                                                                   f.temp_c, f.faults, f.t)
         return fb
