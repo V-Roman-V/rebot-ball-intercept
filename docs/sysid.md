@@ -21,7 +21,7 @@ The artifact is `sim_params.json`. Apply it to any model with
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python scripts/sysid/collect.py --sim                  # full run on a MuJoCo stand-in, ~40 s
 .venv/bin/python scripts/sysid/collect.py --sim --inject track   # bump on joint 2 -> slow return, then disable
-.venv/bin/python scripts/sysid/collect.py --sim --inject lost    # joint 3 stops answering -> hard abort
+.venv/bin/python scripts/sysid/collect.py --sim --inject lost    # joint 3 stops answering -> stop; on the real arm the motors hold it until Enter
 .venv/bin/python scripts/sysid/fit.py outputs/sysid/<run>_sim    # should recover the hidden parameters
 ```
 

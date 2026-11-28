@@ -9,6 +9,7 @@ Usage
     .venv/bin/python scripts/sysid/collect.py --sim                 # whole run on the MuJoCo stand-in (no hardware)
     .venv/bin/python scripts/sysid/collect.py --sim --inject track  # rehearse an abort + slow return
     .venv/bin/python scripts/sysid/collect.py --dry-run             # real arm: preflight + plan check, nothing enabled
+    .venv/bin/python scripts/sysid/collect.py --listen 30           # real arm, motors off: 30 s of the run's feedback loop
     .venv/bin/python scripts/sysid/collect.py                       # real run (asks before enabling)
 
 Output: outputs/sysid/<date_time>[_sim]/  log.npz  meta.json  quality.txt  segment_*.png
@@ -26,17 +27,56 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from eaiproject.sysid.collect import (HardAbort, Recorder, Runner, Safety, SoftAbort, base_meta,  # noqa: E402
-                                      preflight, print_status, run_plan)
+                                      preflight, print_status, run_plan, wait_release)
 from eaiproject.sysid.excitation import EXCITE_NAMES, build_plan, check_plan  # noqa: E402
 from eaiproject.sysid.model import (KD_DEFAULT, KP_DEFAULT, MOTOR_TORQUE_MAX, TORQUE_CAP_DEFAULT,  # noqa: E402
                                     ArmModel)
 from eaiproject.sysid.report import plot_run, quality  # noqa: E402
 
 
+def listen(io, seconds: float, rate: float) -> int:
+    """The run's feedback exchange with the motors off: what the queue handling does on this machine."""
+    period, T, FB, late = 1.0 / rate, [], [], 0
+    print(f"listening for {seconds:.0f} s at {rate:.0f} Hz, motors off, nothing commanded (Ctrl+C ends it) ...")
+    t0 = io.now()
+    try:
+        for k in range(int(seconds * rate)):
+            io.sleep_until(t0 + k * period)
+            T.append(io.now())
+            fb = io.listen()
+            FB.append(np.r_[fb.t, fb.q])
+            late += io.now() - (t0 + (k + 1) * period) > 0
+    except KeyboardInterrupt:
+        pass
+    T, FB = np.array(T), np.array(FB).reshape(-1, 12)
+    ft, q = FB[:len(T), :6], FB[:len(T), 6:]
+    T = T[:len(ft)]
+    miss, age = np.isnan(ft), (ft - T[:, None]) * 1000
+    runs = [max((len(r) for r in "".join("x" if m else " " for m in miss[:, j]).split()), default=0) for j in range(6)]
+    n = max(len(T) // 4, 1)
+    print(f"{len(T)} cycles, {late} ran past their period")
+    print("joint   missing %   longest gap (cycles)   reply read after the send, ms (median / 99 % / max)   "
+          "moved deg")
+    for j in range(6):
+        a = age[~miss[:, j], j]
+        a = np.percentile(a, [50, 99, 100]) if a.size else [np.nan] * 3
+        print(f"joint{j + 1}  {miss[:, j].mean() * 100:8.2f}   {runs[j]:10d}             "
+              f"{a[0]:6.2f} / {a[1]:5.2f} / {a[2]:5.2f}                              "
+              f"{np.degrees(np.nanmax(q[:, j]) - np.nanmin(q[:, j])) if (~miss[:, j]).any() else np.nan:7.2f}")
+    print("missing % by quarter of the run: "
+          + "  ".join(f"{miss[i:i + n].mean() * 100:.2f}" for i in range(0, len(T) - n + 1, n)))
+    ok = len(T) > 0 and miss.mean() < 0.01 and max(runs) * period < 0.05
+    print("FEEDBACK OK" if ok else "FEEDBACK NOT OK: missing replies or a gap of 50 ms or more")
+    return 0 if ok else 3
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sim", action="store_true", help="run on the MuJoCo stand-in arm instead of the hardware")
     ap.add_argument("--dry-run", action="store_true", help="real arm: preflight and plan check only")
+    ap.add_argument("--listen", type=float, default=0.0, metavar="SECONDS",
+                    help="real arm, motors off, nothing commanded: run the feedback loop for this long and report "
+                         "the missing replies and their timing (move the arm by hand to see it follow)")
     ap.add_argument("--can", default="auto", choices=["auto", "pcan", "socketcan"],
                     help="CAN backend (auto: pcan on macOS, socketcan on Linux)")
     ap.add_argument("--channel", default=None, help="default PCAN_USBBUS1 (pcan) / can0 (socketcan)")
@@ -74,7 +114,7 @@ def main() -> int:
     else:
         from eaiproject.sysid.arm_io import RealArm, rig_offset
         try:
-            io = RealArm(None if args.can == "auto" else args.can, args.channel, allow_motion=not args.dry_run,
+            io = RealArm(None if args.can == "auto" else args.can, args.channel, allow_motion=not (args.dry_run or args.listen),
                         offset=offset)
         except Exception as e:  # noqa: BLE001
             print(f"Cannot open the CAN adapter: {e}\n"
@@ -99,6 +139,12 @@ def main() -> int:
         io.offset = offset
         print(f"joint offsets (deg): {np.degrees(offset).round(2).tolist()}  ({note}"
               + (f"; typed: {', '.join(args.joint_offset)}" if args.joint_offset else "") + ")")
+
+    if args.listen and not args.sim:
+        try:
+            return listen(io, args.listen, args.rate)
+        finally:
+            io.close()
 
     try:
         # ------------------------------------------------ 1. preflight (nothing enabled)
@@ -140,8 +186,8 @@ def main() -> int:
             print("\nBefore enabling:\n"
                   "  * the arm rests in its rest pose; nothing within its reach (~0.7 m), the jaw closed\n"
                   "  * one person keeps a hand near the 48 V switch for the whole run\n"
-                  "  * joints 2-3 fall if the motors are disabled: on a HARD ABORT support the arm\n"
-                  "  * Ctrl+C = stop safely (slow return); Ctrl+C again = disable at once")
+                  "  * a failure never releases the arm: the motors hold it until you support it and press Enter\n"
+                  "  * Ctrl+C = stop safely (slow return); Ctrl+C again = disable at once (joints 2-3 fall)")
             if input("Type 'yes' to enable the six arm motors: ").strip().lower() != "yes":
                 print("cancelled, nothing was enabled")
                 return 1
@@ -167,13 +213,15 @@ def main() -> int:
             io.prepare(None if args.no_torque_cap else cap)
             io.enable(q_start, kp, kd)
             print(f"\nmotors enabled, running ({chk.duration:.0f} s) ...")
-            abort = run_plan(runner, segs, q_start, checkpoint)
-            if abort is None or abort.startswith("soft"):
+            abort, held = run_plan(runner, segs, q_start, checkpoint)
+            if held and not args.sim:
+                wait_release(abort)
+            elif abort is None or "released by Ctrl+C" not in abort:
                 runner.hold_until_enter(q_start, 0.0, "\nArm is back at the rest pose. Press Enter to disable "
                                         "the motors (support the arm if it does not rest by itself) ", len(segs) + 2)
         except (SoftAbort, HardAbort) as e:
             abort = f"{type(e).__name__}: {e}"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  (before the first motion or at the rest pose)
             abort = f"error: {type(e).__name__}: {e}"
             raise
         finally:
@@ -184,8 +232,6 @@ def main() -> int:
             meta["overruns"] = runner.overruns
             rec.save(out, meta)
             print("motors disabled" + ("" if abort is None else f"   ({abort})"))
-            if abort and "hard abort" in abort:
-                print("HARD ABORT: joints 2-3 were released. Lower the arm to its rest pose by hand.")
 
         # ------------------------------------------------ 5. data quality
         ok, text = quality(out)

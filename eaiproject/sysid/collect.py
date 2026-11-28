@@ -1,11 +1,14 @@
 """Module 1: run the excitation plan on the arm (real or sim), watch it, log everything.
 
-Safety model
-    HardAbort  fault bits, lost feedback (> 50 ms), second Ctrl+C, error while returning
-               -> disable all motors at once (joints 2-3 drop: someone must support the arm).
+Safety model: no failure releases the arm by itself.
     SoftAbort  tracking error, torque near the cap, over-temperature, joint range, speed, Ctrl+C
                -> keep the motors powered, move slowly back to the start pose, ramp the gravity
                   feed-forward down, then disable.
+    HardAbort  fault bits, lost feedback (> 50 ms), any failure while returning, any program error
+               -> stop sending. The motors stay powered and hold their last command (the pose they
+                  were sent last, with its gravity feed-forward) until the user, with the arm
+                  supported, presses Enter (wait_release).
+    UserStop   Ctrl+C while the arm is already returning -> disable at once: the user's own choice.
 """
 from __future__ import annotations
 
@@ -35,6 +38,10 @@ class SoftAbort(RuntimeError):
 
 
 class HardAbort(RuntimeError):
+    pass
+
+
+class UserStop(HardAbort):
     pass
 
 
@@ -211,7 +218,7 @@ class Runner:
                     k = int((self.io.now() - t0) / period) + 1
             info["complete"] = True
         except KeyboardInterrupt:
-            raise (HardAbort("Ctrl+C while returning") if self.returning else SoftAbort("Ctrl+C"))
+            raise (UserStop("Ctrl+C while returning") if self.returning else SoftAbort("Ctrl+C"))
         finally:
             info["i1"] = len(self.rec)
             info["t1"] = self.io.now()
@@ -324,9 +331,26 @@ def base_meta(args, sim: bool, link: str) -> dict:
             "speed": getattr(args, "speed", 1.0)}
 
 
-def run_plan(runner: Runner, segs: list[Segment], q_start: np.ndarray, checkpoint) -> str | None:
-    """Runs all segments; returns the abort reason or None. Leaves the arm at q_start with ff 0."""
-    io = runner.io
+def wait_release(reason: str) -> None:
+    """The run stopped with the arm possibly raised. Nothing more is sent: the motors hold their last
+    command. Returns when the user asks for the release (Enter, or Ctrl+C)."""
+    print(f"\nSTOPPED: {reason}\n"
+          "The motors stay powered and HOLD the arm where it is. Nothing releases it but you:\n"
+          "support the arm by hand, then press Enter to release it ", end="", flush=True)
+    try:
+        try:
+            input()
+        except EOFError:                      # no terminal to ask: keep holding until Ctrl+C
+            threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+
+
+def run_plan(runner: Runner, segs: list[Segment], q_start: np.ndarray, checkpoint) -> tuple[str | None, bool]:
+    """Runs all segments; returns (abort reason or None, held). Not held: the arm is at q_start with
+    ff 0 (or the user asked for the release with a second Ctrl+C) and may be disabled. Held: it
+    stopped somewhere else and the motors hold it there: wait_release before disabling. Nothing in
+    here disables the motors."""
     runner.q_start = np.asarray(q_start, float)
     gc.disable()
     try:
@@ -341,18 +365,21 @@ def run_plan(runner: Runner, segs: list[Segment], q_start: np.ndarray, checkpoin
                 checkpoint()
             elif seg.kind == "move":
                 print(f"  {seg.name:14s} done")
-        return None
-    except SoftAbort as e:
+        return None, False
+    except (SoftAbort, KeyboardInterrupt) as e:
+        e = e if isinstance(e, SoftAbort) else SoftAbort("Ctrl+C")
         print(f"\nSOFT ABORT: {e}\n  -> returning slowly to the start pose, motors stay powered")
         try:
             runner.safe_return(q_start, len(segs))
-            return f"soft abort: {e}"
-        except (SoftAbort, HardAbort) as e2:
-            io.disable()
-            return f"soft abort: {e}; then hard abort while returning: {e2}"
+            return f"soft abort: {e}", False
+        except (UserStop, KeyboardInterrupt):
+            return f"soft abort: {e}; then released by Ctrl+C while returning", False
+        except Exception as e2:  # noqa: BLE001  whatever went wrong, the arm is held, not released
+            return f"soft abort: {e}; then stopped while returning: {type(e2).__name__}: {e2}", True
     except HardAbort as e:
-        io.disable()
-        return f"hard abort: {e}"
+        return f"hard abort: {e}", True
+    except Exception as e:  # noqa: BLE001  a program error must not release a raised arm either
+        return f"error: {type(e).__name__}: {e}", True
     finally:
         gc.enable()
 

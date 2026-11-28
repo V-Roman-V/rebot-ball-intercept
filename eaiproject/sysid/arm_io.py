@@ -149,6 +149,18 @@ class RealArm:
         self.rs.drain(0.005)
 
     def command(self, q, qd, kp, kd, tau) -> Feedback:
+        return self._exchange(lambda j, mid: self.rs.mit(
+            mid, float(q[j] + self.offset[j]), float(kp[j]), float(kd[j]), float(qd[j]), float(tau[j])))
+
+    def listen(self) -> Feedback:
+        """One cycle of the same exchange with nothing commanded: a stop frame (what the preflight
+        sends) makes a disabled motor answer with one feedback frame. Only for motors that are off."""
+        if self.enabled:
+            raise RuntimeError("listen() is for disabled motors: a stop frame would release the arm")
+        return self._exchange(lambda j, mid: self.rs.stop(mid))
+
+    def _exchange(self, send) -> Feedback:
+        """Send one frame to each joint, return the joints' feedback."""
         rs = self.rs
         # Empty the receive queue first: what is in it are the replies to the previous command that came
         # after its 4 ms wait (on macOS the adapter delivers them in 1 ms steps, 3 or 4 ms after the send).
@@ -160,7 +172,7 @@ class RealArm:
         t_send = time.monotonic()
         t_prev, self.t_sent = min(self.t_sent, t_send), t_send
         for j, mid in enumerate(MOTOR_IDS):
-            rs.mit(mid, float(q[j] + self.offset[j]), float(kp[j]), float(kd[j]), float(qd[j]), float(tau[j]))
+            send(j, mid)
         got: set[int] = set()
         deadline = t_send + 0.004
         while len(got) < N:
