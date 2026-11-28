@@ -26,7 +26,8 @@ In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
 sends the ball back the way it came.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
-Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz.
+Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz, and the
+window's picture of every control cycle to catch_<time>.mp4 next to it (--no-video: not).
 """
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ import signal
 import sys
 signal.signal(signal.SIGINT, lambda *_: sys.exit(130))     # Ctrl+C while starting up: quiet (cli.run takes over)
 import argparse
+import queue
+import threading
 import time
 from pathlib import Path
 
@@ -57,6 +60,33 @@ JAW_HALF = 0.028             # m: the open jaw catches a ball within this of its
 BACKSTOP = 1.25              # the arm's own speed limit / the planner's: the planner shapes the motion, not the limit
 
 
+class Recorder:
+    """The window's pictures as a video, written by its own thread so the control loop never waits for
+    the disk. One picture per control cycle, in the order of the log's rows (row i = picture i)."""
+
+    def __init__(self, path: Path, size: tuple[int, int], fps: float):
+        self.path, self.dropped = path, 0
+        self.out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+        self.q: queue.Queue = queue.Queue(maxsize=240)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        while (img := self.q.get()) is not None:
+            self.out.write(img)
+
+    def add(self, img) -> None:
+        try:
+            self.q.put_nowait(img)
+        except queue.Full:                       # the disk is behind by 4 s: skip rather than slow the arm
+            self.dropped += 1
+
+    def close(self) -> None:
+        self.q.put(None)
+        self.thread.join(timeout=10.0)
+        self.out.release()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--height", type=float, default=20.0, help="fingertips above the table at the catch, mm (default 20; the ball is 44 mm tall: above its centre, 22 mm, it may squeeze under the fingers)")
@@ -64,6 +94,8 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
+    ap.add_argument("--no-video", action="store_true",
+                    help="do not record the window (default: saved next to the log as catch_<time>.mp4)")
     ap.add_argument("--push", type=float, default=0.0, metavar="CM",
                     help="push the ball back: when it has reached the line the jaw strokes this far up the table and "
                          "returns (0 = only block; try 10)")
@@ -109,6 +141,8 @@ def main() -> int:
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
     log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase", "frame")}
+    stamp, video = time.strftime("%Y%m%d_%H%M%S"), None
+    log_dir = rc.OUT_DIR.parent / "hardware"                  # outputs/hardware
     rolls, tip = [], Fingertip()          # per roll: time, ball y at the line, jaw y, ball speed, crossing seen (1) or predicted (0)
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
     try:
@@ -126,6 +160,9 @@ def main() -> int:
             def jaw_y(p):                         # where the jaw is, along the line (table y)
                 q = arm.measured() if args.control == "mit" else p.q
                 return float(planner.frame.table_xy(tip(q if np.all(np.isfinite(q)) else p.q))[1])
+            if not args.no_video:
+                log_dir.mkdir(parents=True, exist_ok=True)
+                video = Recorder(log_dir / f"catch_{stamp}.mp4", (cam.width, cam.height), 60.0)
             print("following the ball: roll it. q in the window finishes, Ctrl+C in the terminal holds", flush=True)
             while True:
                 f = cam.read(timeout=2.0, newer_than=last_fn)
@@ -187,6 +224,8 @@ def main() -> int:
                     ("(stops before the line)" if p.t_cross is None else f"in {p.t_cross * 1000:.0f} ms")), (8, 18), YELLOW)
                 put(img, "q finish   r reset   Ctrl+C (terminal) holds, twice drops", (8, img.shape[0] - 10), GREY, 0.45)
                 cv2.imshow(WIN, img)
+                if video is not None:
+                    video.add(img)
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q") or window_closed(WIN):
                     break
@@ -196,10 +235,12 @@ def main() -> int:
     finally:
         cv2.destroyAllWindows()
         cam.close()
+        if video is not None:
+            video.close()
+            print("saved", video.path, f"({video.dropped} pictures skipped)" if video.dropped else "")
         if log["t"]:
-            log_dir = rc.OUT_DIR.parent / "hardware"                  # outputs/hardware
             log_dir.mkdir(parents=True, exist_ok=True)
-            out = log_dir / f"catch_{time.strftime('%Y%m%d_%H%M%S')}.npz"
+            out = log_dir / f"catch_{stamp}.npz"
             np.savez(out, **{k: np.array(v) for k, v in log.items()}, plane=plane, rolls=np.array(rolls).reshape(-1, 5))
             if rolls:
                 R = np.array(rolls)
