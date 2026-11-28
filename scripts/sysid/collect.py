@@ -98,13 +98,14 @@ def main() -> int:
     ap.add_argument("--joint-offset", action="append", default=[], metavar="J=DEG",
                     help="real arm: motor joint J reads DEG in the model's zero pose (repeatable). Default: from "
                          "the rig's calibration (wrist zero, base turn, the turn each motor counts)")
+    ap.add_argument("--note", default="", help="free text saved with the run (what is mounted, what was changed)")
     ap.add_argument("--out", default=None, help="output directory (default outputs/sysid/<time>)")
     args = ap.parse_args()
     args.scale = min(max(args.scale, 0.2), 1.2)
     args.speed = min(max(args.speed, 0.5), 2.0)      # x2 stays below the run's speed abort (Safety.vel_max)
     args.fmax = min(max(args.fmax, 0.5), 8.0)
     kp, kd = KP_DEFAULT.copy(), KD_DEFAULT.copy()
-    offset = np.zeros(6)
+    offset, note = np.zeros(6), ""
     cap = MOTOR_TORQUE_MAX.copy() if args.no_torque_cap else np.minimum(np.array(args.torque_cap), MOTOR_TORQUE_MAX)
 
     arm = ArmModel()
@@ -198,6 +199,8 @@ def main() -> int:
         rec = Recorder()
         meta = base_meta(args, args.sim, io.link)
         meta["joint_offset_deg"] = np.degrees(offset).round(3).tolist()
+        meta["joint_offset_from"] = note + ("; typed: " + ", ".join(args.joint_offset) if args.joint_offset else "")
+        meta["note"] = args.note
         meta.update(kp=kp, kd=kd, torque_cap=cap, q_start=q_start, preflight=status, safety=vars(safety),
                     planned_excitation=[s.name for s in segs if s.kind == "excite"],
                     plan_check={"peak_tau": chk.peak_tau, "peak_vel": chk.peak_vel, "track_err": chk.track_err})
