@@ -164,7 +164,7 @@ def main() -> int:
 
         # ---- drawing
         img = f.img.copy()
-        line_pts = proj([planner.line_point(y) for y in (-0.30, 0.30)])
+        line_pts = proj([planner.line_point(y) for y in (-planner.max_y, planner.max_y)])
         cv2.line(img, tuple(line_pts[0]), tuple(line_pts[1]), (255, 255, 255), 1)
         if det is not None:
             cv2.circle(img, tuple(np.round(det.uv).astype(int)), int(max(det.radius_px, 4)) + 3, (0, 255, 0), 2)

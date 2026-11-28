@@ -222,7 +222,7 @@ def main() -> int:
                 last_phase = p.phase
 
                 img = f.img.copy()
-                a, b = proj([planner.line_point(y) for y in (-0.30, 0.30)])
+                a, b = proj([planner.line_point(y) for y in (-planner.max_y, planner.max_y)])
                 cv2.line(img, ipt(a), ipt(b), WHITE, 1)
                 if det is not None:
                     cv2.circle(img, ipt(det.uv), int(max(det.radius_px, 4)) + 3, GREEN, 2)

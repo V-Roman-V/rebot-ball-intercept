@@ -105,7 +105,7 @@ class PlannerSpeedTest(unittest.TestCase):
         pl = InterceptPlanner(PLANE, FRAME)
         trk = Tracker([0.95, -0.05], [-0.6, 0.15])
         y_true, t_true = crossing(trk.p0, trk.v0, pl.gate_x)
-        plans = self.run_roll(pl, trk, 1.4)
+        plans = self.run_roll(pl, trk, 1.7)
         at_line = min(plans, key=lambda tp: abs(tp[0] - t_true))[1]
         self.assertLess(abs(at_line.jaw_y - y_true), 0.005)
         self.assertIn("arrived", [p.phase for _, p in plans])
@@ -183,7 +183,8 @@ class PlannerSpeedTest(unittest.TestCase):
         self.assertLess(when["forward"], when["ball"])
 
     def test_push_aimed_at_the_centre_line_turns_first_then_strokes_towards_it(self):
-        for start, vel in (([0.90, 0.05], [-0.6, 0.35]), ([0.90, 0.0], [-0.6, -0.4]), ([0.90, 0.30], [-0.6, -0.25])):
+        for start, vel in (([0.90, 0.0], [-0.6, 0.2]), ([0.90, 0.0], [-0.6, -0.2]), ([0.90, 0.30], [-0.6, -0.25]),
+                           ([0.90, 0.05], [-0.6, 0.35])):                                  # the last: at the end of the line
             pl = InterceptPlanner(PLANE, FRAME, push=0.10, push_aim=0.60)
             trk, plans, pushes = Tracker(start, vel), [], []
             for i in range(int(2.8 * FPS)):
@@ -198,7 +199,11 @@ class PlannerSpeedTest(unittest.TestCase):
             move = xy[out] - xy[arrived - 1]
             want = np.array([pl.gate_x + 0.60, 0.0]) - xy[arrived - 1]
             self.assertAlmostEqual(float(np.linalg.norm(move)), 0.10, delta=0.003)
-            self.assertLess(abs(np.degrees(np.arctan2(move[1], move[0]) - np.arctan2(want[1], want[0]))), 1.0)   # at the aim point
+            got, aim = np.degrees(np.arctan2(move[1], move[0])), np.degrees(np.arctan2(want[1], want[0]))
+            if abs(plans[arrived].jaw_y) < 0.25:
+                self.assertLess(abs(got - aim), 1.0)                                            # at the aim point
+            else:                                # at the ends the arm cannot turn that far: as far as it does, the right way
+                self.assertTrue(got * aim > 0 and abs(got) <= abs(aim) + 1.0 and abs(got) > 15.0, (got, aim))
             self.assertLess(np.abs(tip[arrived - 1:, 2] - tip[arrived - 1, 2]).max(), 0.002)    # at its height all the way
             np.testing.assert_allclose(q[-1], q[arrived - 1], atol=1e-12)                       # and back in the pose it left
             self.assertLessEqual(np.abs(np.diff(q, axis=0)).max() * FPS, 3.0 * 1.03)
@@ -211,11 +216,18 @@ class PlannerSpeedTest(unittest.TestCase):
             self.assertTrue(all(p.phase == "home" for _, p in plans))
             self.assertLess(max(abs(p.jaw_y) for _, p in plans), 1e-9)
 
-    def test_reach_is_30_cm(self):
-        pl = InterceptPlanner(PLANE, FRAME)
-        plans = self.run_roll(pl, Tracker([0.95, 0.45], [-0.5, 0.0]), 1.4)      # crosses beyond the reach
-        self.assertAlmostEqual(max(p.jaw_y for _, p in plans), 0.30, places=3)
-        self.assertTrue(all(p.ik_err < 0.002 for _, p in plans))
+    def test_reach_is_40_cm_with_every_pose_on_the_line(self):
+        for y, vy in ((0.55, 0.0), (-0.55, 0.0), (0.0, 0.75), (0.0, -0.75)):      # beyond the reach, straight and steeply from the middle
+            pl = InterceptPlanner(PLANE, FRAME)
+            plans = self.run_roll(pl, Tracker([0.95, y], [-0.5, vy]), 1.6)
+            self.assertAlmostEqual(max(abs(p.jaw_y) for _, p in plans), 0.40, places=3)
+            self.assertTrue(all(p.ik_err < 0.002 for _, p in plans))
+            for _, p in plans:                                                    # beyond 30 cm the jaw turns back less
+                lo, hi = pl.yaw_range(p.jaw_y)
+                self.assertTrue(lo - 1e-9 <= p.yaw <= hi + 1e-9)
+        self.assertEqual(pl.yaw_range(0.2), (-0.6, 0.6))
+        np.testing.assert_allclose(pl.yaw_range(0.4), (-0.15, 0.6))
+        np.testing.assert_allclose(pl.yaw_range(-0.4), (-0.6, 0.15))
 
     def test_recentre_goes_back_at_the_planners_speed(self):
         pl = InterceptPlanner(PLANE, FRAME, max_joint_speed=2.0)

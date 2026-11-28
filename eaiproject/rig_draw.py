@@ -62,7 +62,7 @@ def draw_map(img, rig_map: rc.RigMap, K, dist, rvec, tvec, color=MAGENTA, labels
         outline(img, rc.project(K, dist, rvec, tvec, P), color, 1, None if labels is None else labels.get(k))
 
 
-def draw_table_grid(img, K, dist, rvec, tvec, rig_map: rc.RigMap, gate_x=0.40, step=0.1):
+def draw_table_grid(img, K, dist, rvec, tvec, rig_map: rc.RigMap, gate_x=rc.GATE_X, step=0.1):
     """10 cm grid on the map's table plane in its table axes (x down the table from the base), and the
     intercept line."""
     pr = lambda P: rc.project(K, dist, rvec, tvec, np.asarray(P, float))
@@ -74,7 +74,7 @@ def draw_table_grid(img, K, dist, rvec, tvec, rig_map: rc.RigMap, gate_x=0.40, s
     for y in np.arange(-0.3, 0.31, step):
         a, b = pr([on(0.1, y), on(1.0, y)])
         cv2.line(img, ipt(a), ipt(b), CYAN, 1, cv2.LINE_AA)
-    a, b = pr([on(gate_x, -0.3), on(gate_x, 0.3)])
+    a, b = pr([on(gate_x, -rc.LINE_HALF), on(gate_x, rc.LINE_HALF)])
     cv2.line(img, ipt(a), ipt(b), WHITE, 2, cv2.LINE_AA)
 
 
@@ -104,7 +104,7 @@ class TopDown:
         """Pixels of arm-frame points."""
         return self.pt(self.frame.table_xy(np.asarray(xy, float).reshape(-1, 2)))
 
-    def canvas(self, gate_x: float | None = 0.40) -> np.ndarray:
+    def canvas(self, gate_x: float | None = rc.GATE_X) -> np.ndarray:
         img = np.full((self.h, self.w, 3), 32, np.uint8)
         for gx in np.arange(0.0, self.x[1] + 1e-6, 0.1):
             a, b = self.pt([[gx, self.y[0]], [gx, self.y[1]]])
@@ -119,7 +119,7 @@ class TopDown:
         cv2.arrowedLine(img, ipt(o), ipt(ey), GREEN, 2)
         put(img, "base", o + [4, 18], GREY, 0.4)
         if gate_x is not None:
-            a, b = self.pt([[gate_x, -0.30], [gate_x, 0.30]])
+            a, b = self.pt([[gate_x, -rc.LINE_HALF], [gate_x, rc.LINE_HALF]])
             cv2.line(img, ipt(a), ipt(b), WHITE, 1, cv2.LINE_AA)
             put(img, f"intercept line x={gate_x:.2f}", a + [6, 14], WHITE, 0.4)
         return img

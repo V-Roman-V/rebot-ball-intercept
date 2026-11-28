@@ -37,7 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP_PATH = ROOT / "config" / "rig_map.json"                 # committed: marker corners in the arm frame
 OUT_DIR = ROOT / "outputs" / "calibration"                  # last camera pose, ball colour, check screenshots
 SESSIONS_DIR = ROOT / "outputs" / "rig_calib"               # raw observations per table-map session (git-ignored)
-GATE_X = 0.40                                               # intercept line of the "forward" mode
+GATE_X = 0.35                                               # m: the intercept line, down the table from the arm's base
+#   (the simulation's own line, BallInterceptEnv.gate_x, stays at 0.40)
+LINE_HALF = 0.40                                            # m: how far along the line, each side of the centre, the jaw goes
 
 
 @dataclass(frozen=True)

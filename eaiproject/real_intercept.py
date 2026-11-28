@@ -36,7 +36,7 @@ PUSH_HOLD = 0.15                             # s: the jaw stays at the end of it
 ROLL_CLEAR = 0.10                            # m: after a ball reached the line, the next one is followed only once a ball
 #   is seen further than ROLL_CLEAR before the line: a caught ball creeping on at the jaw, or found again there
 #   after being hidden, is not a new roll
-TRACKED = ((0.12, 1.60), (-0.50, 0.50))      # tracked region of the real table, table axes: x down it, y across (m).
+TRACKED = ((0.12, 1.60), (-0.60, 0.60))      # tracked region of the real table, table axes: x down it, y across (m).
 #   Up the table it ends 1.2 m before the intercept line (until 28 Nov 0.6 m: a ball released further up was seen late)
 
 
@@ -195,11 +195,12 @@ class InterceptPlanner:
 
     def __init__(self, plane, frame: rig_calib.TableFrame, mode: str = "forward",
                  max_lateral_speed: float = 0.6, max_yaw_rate: float = 1.5,
-                 max_y: float = 0.30, max_yaw: float = 0.6, hover: float = 0.015, jaw_height: float | None = None,
+                 max_y: float = rig_calib.LINE_HALF, max_yaw: float = 0.6, hover: float = 0.015, jaw_height: float | None = None,
                  max_joint_speed: float = 3.0, max_hover_speed: float = 0.15, push: float = 0.0,
                  max_push_speed: float = 1.0, push_aim: float | None = None, max_turn_rate: float = 8.0):
         """jaw_height: fingertips above the table at the catch (m); None = the sim's (20 mm, forward mode).
-        max_y: reach along the line (+-0.30 m is reachable at catch height with any jaw heading).
+        max_y: reach along the line. Up to 0.25 m the arm reaches every point with any heading; further out
+        the jaw cannot face back towards the centre as far (yaw_range).
         plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame).
         push: when the ball has reached the line, the jaw strokes this far (m) the way it faces, back along
         the ball's path, and returns (stroke_path): the ball is sent back up the table. 0 = it only blocks.
@@ -209,7 +210,7 @@ class InterceptPlanner:
         self.push, self.v_push = push, max_push_speed
         self.env = BallInterceptEnv(mode, jaw_height=jaw_height)
         self.plane, self.frame = plane, frame
-        self.gate_x, self.jaw_height = self.env.gate_x, self.env.jaw_height
+        self.gate_x, self.jaw_height = rig_calib.GATE_X, self.env.jaw_height
         self.v_lat, self.w_yaw, self.v_hover, self.w_joint = max_lateral_speed, max_yaw_rate, max_hover_speed, max_joint_speed
         self.max_y, self.max_yaw, self.hover = max_y, max_yaw, hover
         self.turn = frame.turn
@@ -242,6 +243,15 @@ class InterceptPlanner:
         moved `push` from the line the way a jaw with heading `yaw` faces (table axes)."""
         return self.frame.line_point(self.plane, y + push * float(np.sin(yaw)), self.jaw_height + hover,
                                      self.gate_x + push * float(np.cos(yaw)))
+
+    def yaw_range(self, y: float) -> tuple[float, float]:
+        """The headings the jaw may take at table y on the line. Far from the centre a jaw turned back
+        towards the centre brings the arm to its joint limits, and just before them a small turn takes
+        a large joint motion. So that way it may turn by max_yaw up to 0.25 m, then 0.3 rad less for
+        every 0.10 m: 0.15 rad at 0.40 m (scanned in the arm model for the line at 0.35 m: inside this
+        a 0.05 rad turn moves no joint by more than 8.5 deg)."""
+        inward = min(self.max_yaw, 0.6 - 3.0 * max(abs(y) - 0.25, 0.0))
+        return (-inward, self.max_yaw) if y > 0 else (-self.max_yaw, inward)
 
     def fingertip(self, q) -> np.ndarray:
         """Where the fingertip point is for the joint pose q (arm frame)."""
@@ -298,8 +308,13 @@ class InterceptPlanner:
         cmd0, limit, frac = np.array([self.y_cmd, self.yaw_cmd, self.hover_cmd]), self.w_joint * dt, 1.0
         for _ in range(4):
             y, yaw, hover = cmd0 + frac * step
-            q = self.env.ik_jaw(*self.jaw_target(y, hover), yaw=yaw + self.turn, q0=self.q_cmd, iters=40)
+            yaw = float(np.clip(yaw, *self.yaw_range(y)))
+            target = self.jaw_target(y, hover)
+            q = self.env.ik_jaw(*target, yaw=yaw + self.turn, q0=self.q_cmd, iters=40)
             worst = float(np.abs(q - self.q_cmd).max())
+            if self.env.jaw_error(q, *target) > 0.002:   # not a pose on the line: a shorter step, or none
+                frac *= 0.5
+                continue
             if worst <= limit * 1.02:
                 self.y_cmd, self.yaw_cmd, self.hover_cmd, self.q_cmd = float(y), float(yaw), float(hover), q
                 return
@@ -380,7 +395,7 @@ def crossing(pos, vel, x_line: float, decel: float = BALL_DECEL) -> tuple[float,
 def home_pose(env: BallInterceptEnv, plane, frame: rig_calib.TableFrame, dz: float = 0.0) -> np.ndarray:
     """Joint pose with the open jaw at the middle of the intercept line, facing up the table, `dz` above
     the jaw height: the sim's home pose turned at joint 1 by the base's turn, then refined by IK."""
-    jaw = frame.line_point(plane, 0.0, env.jaw_height + dz, env.gate_x)
+    jaw = frame.line_point(plane, 0.0, env.jaw_height + dz, rig_calib.GATE_X)
     best, best_err = env.q_home.copy(), np.inf
     for sign in (1.0, -1.0):                     # joint 1's sign in the model: keep the turn that reaches the line
         seed = env.q_home.copy()

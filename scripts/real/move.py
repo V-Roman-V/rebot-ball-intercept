@@ -44,7 +44,7 @@ def plan(env: BallInterceptEnv, rig_map: rc.RigMap, heights, y_max: float, speed
         n = max(int(np.ceil(abs(y1 - y0) * 1.5 / speed * arm_mod.RATE)), 1)
         path = []
         for j, y in enumerate(np.r_[y0, y0 + arm_mod.ease(n) * (y1 - y0)]):
-            x, yy, z = frame.line_point(plane, y, h, env.gate_x)
+            x, yy, z = frame.line_point(plane, y, h, rc.GATE_X)
             q = env.ik_jaw(x, yy, z, yaw=frame.turn, q0=q, iters=400 if j == 0 else 40)
             err = max(err, env.jaw_error(q, x, yy, z))
             path.append(q)
@@ -70,7 +70,7 @@ def main() -> int:
               "it really does); smaller --y or higher --heights fit better")
     cfg = arm_mod.load()
     secs = sum(len(p) for _, p in passes) / arm_mod.RATE
-    print(f"{len(passes)} passes along the intercept line ({env.gate_x:.2f} m down the table from the base), "
+    print(f"{len(passes)} passes along the intercept line ({rc.GATE_X:.2f} m down the table from the base), "
           f"{-args.y:+.2f} .. {args.y:+.2f} m along it, "
           f"{', '.join(f'{h * 1000:.0f}' for h, _ in passes)} mm above the table, {secs:.0f} s of passes")
     print("route: " + " -> ".join(["rest" if cfg.rest is not None else "here"] + (["initial"] if cfg.initial is not None else [])
