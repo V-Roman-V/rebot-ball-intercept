@@ -545,9 +545,12 @@ class Arm:
                 break
         if g is None:
             return "the gripper (motor 7) does not answer: open it by hand"
+        turns = 2 * np.pi * round((g - TARGET_MAX / 2) / (2 * np.pi))    # the motor counts whole turns, as the joints do
+        g -= turns
         if not -0.3 <= g <= TARGET_MAX + 0.3:
             return f"the gripper reads {g:.2f} rad, outside its 0..5 rad travel (zero not set?): open it by hand"
-        target = float(np.clip(target, TARGET_MIN, TARGET_MAX))
+        target = float(np.clip(target, TARGET_MIN, TARGET_MAX)) + turns
+        g += turns
         with _ctrl_c_after():
             self.rs.stop(GRIPPER_ID)
             self.rs.write_param_u8(GRIPPER_ID, P_RUN_MODE, RUN_MODE_POSITION)
