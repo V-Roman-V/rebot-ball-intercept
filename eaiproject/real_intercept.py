@@ -33,8 +33,6 @@ CROSS_SMOOTH = 0.4                           # the predicted crossing is smoothe
 #   line. 28 Nov 16:32, 31 rolls replayed through the planner: the jaw's target changed direction 5 times per roll
 #   (median), smoothed once; where it stands when the ball arrives is the same (30 of 31 within the jaw both ways)
 PUSH_HOLD = 0.15                             # s: the jaw stays at the end of its push stroke this long (the arm catches up)
-PUSH_LIFT = 0.06                             # m: then it rises this much, so the fingertips (20 mm up at the catch) clear
-#   the 44 mm ball, and comes back to the line above it
 ROLL_CLEAR = 0.10                            # m: after a ball reached the line, the next one is followed only once a ball
 #   is seen further than ROLL_CLEAR before the line: a caught ball creeping on at the jaw, or found again there
 #   after being hidden, is not a new roll
@@ -204,8 +202,7 @@ class InterceptPlanner:
         max_y: reach along the line (+-0.30 m is reachable at catch height with any jaw heading).
         plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame).
         push: when the ball has reached the line, the jaw strokes this far (m) the way it faces, back along
-        the ball's path, and returns over the ball (stroke_path): the ball is sent back up the table.
-        0 = it only blocks."""
+        the ball's path, and returns (stroke_path): the ball is sent back up the table. 0 = it only blocks."""
         self.push, self.v_push = push, max_push_speed
         self.env = BallInterceptEnv(mode, jaw_height=jaw_height)
         self.plane, self.frame = plane, frame
@@ -254,48 +251,24 @@ class InterceptPlanner:
     def stroke_path(self, dt: float = 1.0 / 60.0) -> list:
         """The push, planned whole when the ball has reached the line: (how far out, joint pose) for every
         control tick. From the pose the jaw is in: out the way it faces at its height, as far as asked or
-        as the arm reaches there; PUSH_HOLD; up by PUSH_LIFT; then in joint space, which no pose can
-        block, to the pose above where it started, and down onto it. No joint moves faster than
+        as the arm reaches there; PUSH_HOLD; back through the same poses. No joint moves faster than
         max_joint_speed, and the last pose is the first."""
-        q0, h0, limit = self.q_cmd.copy(), self.hover_cmd, self.w_joint * dt
-        path, q, p, h = [], q0.copy(), 0.0, h0
-
-        def ik(push, hover, seed):
-            target = self.jaw_target(self.y_cmd, hover, push, self.yaw_cmd)
-            qn = self.env.ik_jaw(*target, yaw=self.yaw_cmd + self.turn, q0=seed, iters=40)
-            return qn, self.env.jaw_error(qn, *target)
-
-        def leg(push_goal, hover_goal):              # straight in space; ends early where the arm's reach does
-            nonlocal q, p, h
-            while abs(push_goal - p) > 1e-9 or abs(hover_goal - h) > 1e-9:
-                dp, dh = (float(np.clip(g - v, -self.v_push * dt, self.v_push * dt)) for g, v in ((push_goal, p), (hover_goal, h)))
-                frac = 1.0
-                for _ in range(4):
-                    qn, err = ik(p + frac * dp, h + frac * dh, q)
-                    worst = float(np.abs(qn - q).max())
-                    if err <= 0.002 and worst <= limit * 1.02:
-                        break
-                    frac *= 0.9 * limit / max(worst, 1e-9) if err <= 0.002 else 0.5
-                else:
-                    return
-                q, p, h = qn, p + frac * dp, h + frac * dh
-                path.append((p, q))
-
-        def joints(q1):                              # straight in joint space, the fastest joint at the limit
-            nonlocal q, p
-            n = max(int(np.ceil(float(np.abs(q1 - q).max()) / limit)), 1)
-            for i in range(1, n + 1):
-                path.append((p * (1.0 - i / n), q + (q1 - q) * i / n))
-            q, p = q1.copy(), 0.0
-
-        leg(self.push, h0)
-        path += [(p, q)] * int(round(PUSH_HOLD / dt))
-        leg(p, h0 + PUSH_LIFT)
-        q_up, err = ik(0.0, h0 + PUSH_LIFT, q0)
-        if err <= 0.002:
-            joints(q_up)
-        joints(q0)
-        return path
+        limit, q, p = self.w_joint * dt, self.q_cmd.copy(), 0.0
+        out = [(p, q)]
+        while self.push - p > 1e-9:
+            step, frac = min(self.push - p, self.v_push * dt), 1.0
+            for _ in range(4):
+                target = self.jaw_target(self.y_cmd, self.hover_cmd, p + frac * step, self.yaw_cmd)
+                qn = self.env.ik_jaw(*target, yaw=self.yaw_cmd + self.turn, q0=q, iters=40)
+                reached, worst = self.env.jaw_error(qn, *target) <= 0.002, float(np.abs(qn - q).max())
+                if reached and worst <= limit * 1.02:
+                    break
+                frac *= 0.9 * limit / max(worst, 1e-9) if reached else 0.5
+            else:
+                break                                # as far as the arm reaches here
+            q, p = qn, p + frac * step
+            out.append((p, q))
+        return out[1:] + [out[-1]] * int(round(PUSH_HOLD / dt)) + out[-2::-1]
 
     def line_point(self, y, dz: float = 0.0) -> np.ndarray:
         """Arm-frame point of the intercept line at table y, `dz` above the table (for drawing)."""
