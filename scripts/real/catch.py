@@ -57,6 +57,9 @@ from eaiproject.rig_draw import (GREEN, GREY, MAGENTA, WHITE, YELLOW, ipt, open_
 WIN = "catch (q finish, r reset)"
 PHASES = ("home", "tracking", "arrived")
 JAW_HALF = 0.028             # m: the open jaw catches a ball within this of its middle
+TRACK_LOST = 0.2             # s without a measurement: the track is dropped. While it lives, a ball elsewhere is
+#   refused as not fitting it, so a longer wait is time blind to the next roll (28 Nov 16:42: 0.6 s after a pushed
+#   ball was picked up, the next roll was seen 9 cm before the line). Real gaps within a roll were 9 frames at most.
 BACKSTOP = 1.25              # the arm's own speed limit / the planner's: the planner shapes the motion, not the limit
 
 
@@ -169,8 +172,8 @@ def main() -> int:
                 last_fn = f.frame_number
                 now = time.monotonic()
                 det = trk.process(f.img, clock(f.hw_ts_ms, f.t_host))
-                if trk.x is not None and now - (trk.t_last_meas or now) > 0.6:
-                    trk.reset()                                    # lost for a while: start over
+                if trk.x is not None and now - (trk.t_last_meas or now) > TRACK_LOST:
+                    trk.reset()                                    # lost: start over, with any ball in view
                 p = planner.plan(trk, now)
                 arm.command(p.q)
                 st = trk.state_at(now) if trk.ready else None
