@@ -33,6 +33,7 @@ CROSS_SMOOTH = 0.4                           # the predicted crossing is smoothe
 #   line. 28 Nov 16:32, 31 rolls replayed through the planner: the jaw's target changed direction 5 times per roll
 #   (median), smoothed once; where it stands when the ball arrives is the same (30 of 31 within the jaw both ways)
 PUSH_HOLD = 0.15                             # s: the jaw stays at the end of its push stroke this long (the arm catches up)
+RETURN_AFTER = 0.5                           # s without a ball at the line before the jaw goes back to the middle (no push)
 ROLL_CLEAR = 0.10                            # m: after a ball reached the line, the next one is followed only once a ball
 #   is seen further than ROLL_CLEAR before the line: a caught ball creeping on at the jaw, or found again there
 #   after being hidden, is not a new roll
@@ -229,6 +230,7 @@ class InterceptPlanner:
         self.recentring, self.t_approach = False, None       # t_approach: since when a ball comes toward the arm
         self.caught = False                                  # a ball reached the line and is still at it (ROLL_CLEAR)
         self.cross_s = None                                  # the predicted crossing, smoothed (CROSS_SMOOTH)
+        self.to_centre, self.t_free = False, None            # a catch was made: back to the middle; no ball at the line since
         self.env.data.qpos[self.env.arm_qadr] = self.q_home
 
     def recentre(self):
@@ -338,7 +340,7 @@ class InterceptPlanner:
             if dist < -0.05 or self.caught:
                 if self.push > 0.0 and not self.caught and not self.way:     # a ball just reached the line: push it
                     self.way = self.stroke_path()
-                phase, self.caught = "arrived", True
+                phase, self.caught, self.to_centre = "arrived", True, True
             elif dist < ROLL_NEAR or now - self.t_approach >= ROLL_WAIT:
                 phase, self.recentring = "tracking", False
                 cross, t_cross = crossing(pos, vel, self.gate_x)
@@ -354,6 +356,14 @@ class InterceptPlanner:
                 y_goal = float(np.clip(cross, -self.max_y, self.max_y))
                 yaw_goal = float(np.clip(np.arctan2(-vel[1], -vel[0]), -self.max_yaw, self.max_yaw))
                 hover_goal = self.hover * float(np.clip((dist - 0.10) / 0.20, 0.0, 1.0))
+        # After a catch the jaw goes back to the middle of the line, from where no crossing is further than
+        # max_y: at once after a push (the ball is gone), otherwise when no ball has been at the line
+        # (its last ROLL_CLEAR, or past it) for RETURN_AFTER: a ball lying in the jaw is not swept aside.
+        at_line = dist is not None and dist <= ROLL_CLEAR
+        self.t_free = None if at_line else now if self.t_free is None else self.t_free
+        if self.to_centre and not self.way and (self.push > 0.0 or (self.t_free is not None
+                                                                    and now - self.t_free >= RETURN_AFTER)):
+            self.recentring, self.to_centre = True, False
         if phase == "home" and self.recentring:
             y_goal, yaw_goal = 0.0, 0.0
             self.recentring = abs(self.y_cmd) > 1e-4 or abs(self.yaw_cmd) > 1e-4
