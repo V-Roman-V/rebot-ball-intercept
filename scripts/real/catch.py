@@ -22,6 +22,7 @@ damping does not hold the arm back behind a moving target. By default (--feedfor
 reference follows the targets and the torque it needs is computed from the fitted arm model and sent
 too (Arm._follow); --feedforward speed sends the targets as they come, with their speed. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
+--face forward: the jaw does not turn to the ball's direction but always faces straight up the table.
 --push CM: when the ball has reached the line the jaw strokes that far the way it faces (back along the
 ball's path), rises over the ball and returns to the line above it: the ball is sent back the way it came.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
@@ -97,6 +98,9 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
+    ap.add_argument("--face", choices=("ball", "forward"), default="ball",
+                    help="ball: the jaw turns to face the ball's direction of travel. forward: it always faces straight up "
+                         "the table (less wrist motion, so faster sideways; a ball at an angle enters the jaw at that angle)")
     ap.add_argument("--no-video", action="store_true",
                     help="do not record the window (default: saved next to the log as catch_<time>.mp4)")
     ap.add_argument("--push", type=float, default=0.0, metavar="CM",
@@ -140,7 +144,8 @@ def main() -> int:
     calib = camera_calib(cam, res)
     trk, clock = make_tracker(calib, rig_map), HostClock()
     planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed,
-                               push=min(max(args.push, 0.0), 20.0) / 100)
+                               push=min(max(args.push, 0.0), 20.0) / 100,
+                               **({"max_yaw": 0.0} if args.face == "forward" else {}))
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
     log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase", "frame")}
@@ -149,7 +154,8 @@ def main() -> int:
     rolls, tip = [], Fingertip()          # per roll: time, ball y at the line, jaw y, ball speed, crossing seen (1) or predicted (0)
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
     try:
-        print(f"control: {args.control}" + (f", feed-forward: {args.feedforward}" if args.control == "mit" else ""), flush=True)
+        print(f"control: {args.control}" + (f", feed-forward: {args.feedforward}" if args.control == "mit" else "")
+              + f", jaw facing: {args.face}" + (f", push {args.push:g} cm" if args.push > 0 else ""), flush=True)
         with arm_mod.powered(speed=BACKSTOP * args.joint_speed, grip=args.grip or None, control=args.control,
                              velocity=min(max(args.velocity, 0.0), 1.0),
                              dynamics=args.feedforward == "model",

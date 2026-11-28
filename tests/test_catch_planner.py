@@ -173,6 +173,20 @@ class PlannerSpeedTest(unittest.TestCase):
             pl.plan(Tracker([0.90, 0.0], [-0.6, 0.0]).at(i / FPS), i / FPS)
         self.assertEqual(pl.push_cmd, 0.0)
 
+    def test_a_jaw_kept_facing_forward_does_not_turn_and_arrives_sooner(self):
+        """max_yaw 0 (catch --face forward): the heading stays 0, the crossing is still met, the wrist moves less."""
+        y_true, when = None, {}
+        for name, kw in (("ball", {}), ("forward", {"max_yaw": 0.0})):
+            pl = InterceptPlanner(PLANE, FRAME, **kw)
+            trk = Tracker([0.95, 0.0], [-0.9, 0.35])                              # from the middle out to a side
+            y_true, _ = crossing(trk.p0, trk.v0, pl.gate_x)
+            plans = self.run_roll(pl, trk, 0.8)
+            when[name] = next(t for t, p in plans if abs(p.jaw_y - y_true) < 0.01)
+            if name == "forward":
+                self.assertTrue(all(abs(p.yaw) < 1e-12 for _, p in plans))
+                self.assertTrue(all(p.ik_err < 0.002 for _, p in plans))
+        self.assertLess(when["forward"], when["ball"])
+
     def test_no_ball_or_a_receding_ball_does_not_move_the_jaw(self):
         pl = InterceptPlanner(PLANE, FRAME)
         for trk in (Tracker(), Tracker([0.5, 0.2], [0.7, 0.0])):
