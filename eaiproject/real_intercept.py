@@ -248,8 +248,8 @@ class InterceptPlanner:
         """The headings the jaw may take at table y on the line. Far from the centre a jaw turned back
         towards the centre brings the arm to its joint limits, and just before them a small turn takes
         a large joint motion. So that way it may turn by max_yaw up to 0.25 m, then 0.3 rad less for
-        every 0.10 m: 0.15 rad at 0.40 m (scanned in the arm model for the line at 0.35 m: inside this
-        a 0.05 rad turn moves no joint by more than 8.5 deg)."""
+        every 0.10 m: 0.15 rad at 0.40 m (scanned in the arm model for the line at 0.35 and 0.40 m:
+        inside this a 0.05 rad turn moves no joint by more than 8.5 deg)."""
         inward = min(self.max_yaw, 0.6 - 3.0 * max(abs(y) - 0.25, 0.0))
         return (-inward, self.max_yaw) if y > 0 else (-self.max_yaw, inward)
 

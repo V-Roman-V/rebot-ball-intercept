@@ -37,8 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP_PATH = ROOT / "config" / "rig_map.json"                 # committed: marker corners in the arm frame
 OUT_DIR = ROOT / "outputs" / "calibration"                  # last camera pose, ball colour, check screenshots
 SESSIONS_DIR = ROOT / "outputs" / "rig_calib"               # raw observations per table-map session (git-ignored)
-GATE_X = 0.35                                               # m: the intercept line, down the table from the arm's base
-#   (the simulation's own line, BallInterceptEnv.gate_x, stays at 0.40)
+GATE_X = 0.40                                               # m: the intercept line, down the table from the arm's base
+#   (as the simulation's, BallInterceptEnv.gate_x). At 0.35 joint 1 is 4 deg from its limit with the jaw at +0.40 m
+#   along the line; here 10 deg.
 LINE_HALF = 0.40                                            # m: how far along the line, each side of the centre, the jaw goes
 
 
