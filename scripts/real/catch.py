@@ -29,7 +29,8 @@ sent to the middle of the table. --aim 0: no turn, it pushes the way it faces.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
 Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz, and the
-window's picture of every control cycle to catch_<time>.mp4 next to it (--no-video: not).
+window's picture of every control cycle to catch_<time>.mp4 next to it, with the camera's own picture,
+nothing drawn on it, as catch_<time>_raw.mp4 (--no-video: neither).
 """
 from __future__ import annotations
 
@@ -106,7 +107,8 @@ def main() -> int:
                     help="ball: the jaw turns to face the ball's direction of travel. forward: it always faces straight up "
                          "the table (less wrist motion, so faster sideways; a ball at an angle enters the jaw at that angle)")
     ap.add_argument("--no-video", action="store_true",
-                    help="do not record the window (default: saved next to the log as catch_<time>.mp4)")
+                    help="do not record (default: the window as catch_<time>.mp4 and the camera's own picture as "
+                         "catch_<time>_raw.mp4, next to the log)")
     ap.add_argument("--push", type=float, default=0.0, metavar="CM",
                     help="push the ball back: when it has reached the line the jaw strokes this far the way it faces, "
                          "and returns (0 = only block; try 10)")
@@ -154,7 +156,7 @@ def main() -> int:
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
     log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase", "frame")}
-    stamp, video = time.strftime("%Y%m%d_%H%M%S"), None
+    stamp, video, raw = time.strftime("%Y%m%d_%H%M%S"), None, None
     log_dir = rc.OUT_DIR.parent / "hardware"                  # outputs/hardware
     rolls, tip = [], Fingertip()          # per roll: time, ball y at the line, jaw y, ball speed, crossing seen (1) or predicted (0)
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
@@ -178,6 +180,7 @@ def main() -> int:
             if not args.no_video:
                 log_dir.mkdir(parents=True, exist_ok=True)
                 video = Recorder(log_dir / f"catch_{stamp}.mp4", (cam.width, cam.height), 60.0)
+                raw = Recorder(log_dir / f"catch_{stamp}_raw.mp4", (cam.width, cam.height), 60.0)
             print("following the ball: roll it. q in the window finishes, Ctrl+C in the terminal holds", flush=True)
             while True:
                 f = cam.read(timeout=2.0, newer_than=last_fn)
@@ -221,6 +224,8 @@ def main() -> int:
                     seen = None
                 last_phase = p.phase
 
+                if raw is not None:
+                    raw.add(f.img)                           # the camera's picture as it came, nothing drawn on it
                 img = f.img.copy()
                 a, b = proj([planner.line_point(y) for y in (-planner.max_y, planner.max_y)])
                 cv2.line(img, ipt(a), ipt(b), WHITE, 1)
@@ -250,9 +255,10 @@ def main() -> int:
     finally:
         cv2.destroyAllWindows()
         cam.close()
-        if video is not None:
-            video.close()
-            print("saved", video.path, f"({video.dropped} pictures skipped)" if video.dropped else "")
+        for rec in (video, raw):
+            if rec is not None:
+                rec.close()
+                print("saved", rec.path, f"({rec.dropped} pictures skipped)" if rec.dropped else "")
         if log["t"]:
             log_dir.mkdir(parents=True, exist_ok=True)
             out = log_dir / f"catch_{stamp}.npz"
