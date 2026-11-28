@@ -26,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CAL_DIR = ROOT / "outputs" / "calibration"
 BALL_R = 0.022
 DEFAULT_HSV = ((5, 120, 120), (25, 255, 255))
+ROLL_WAIT, ROLL_NEAR = 0.3, 0.45             # s, m: a ball that starts toward the arm farther than ROLL_NEAR from the
+#   line is followed only after ROLL_WAIT: its first motion is the hand letting it go, not yet its roll
+#   (28 Nov: the first crossing predictions were 25-81 cm off). Nearer than that there is no time to wait.
 TRACKED = ((0.12, 1.00), (-0.36, 0.38))      # tracked region of the real table, table axes: x down it, y across (m)
 
 
@@ -206,7 +209,7 @@ class InterceptPlanner:
         (after the move to plan().q); to bring a jaw back from elsewhere use recentre()."""
         self.q_cmd = self.q_home.copy()
         self.y_cmd, self.yaw_cmd, self.hover_cmd, self.t_last = 0.0, 0.0, self.hover, None
-        self.recentring = False
+        self.recentring, self.t_approach = False, None       # t_approach: since when a ball comes toward the arm
         self.env.data.qpos[self.env.arm_qadr] = self.q_home
 
     def recentre(self):
@@ -252,12 +255,14 @@ class InterceptPlanner:
         cross, t_cross, phase = None, None, "home"
         y_goal, yaw_goal, hover_goal = self.y_cmd, self.yaw_cmd, self.hover
         vel = self.frame.table_xy(st.vel) if st is not None else None
-        if st is not None and vel[0] < -0.05:                 # a tracked ball moving toward the arm
+        approaching = st is not None and vel[0] < -0.05       # a tracked ball moving toward the arm
+        self.t_approach = None if not approaching else now if self.t_approach is None else self.t_approach
+        if approaching:
             pos = self.frame.table_xy(st.pos)
             dist = float(pos[0]) - self.gate_x
             if dist < -0.05:
                 phase = "arrived"
-            else:
+            elif dist < ROLL_NEAR or now - self.t_approach >= ROLL_WAIT:
                 phase, self.recentring = "tracking", False
                 cross, t_cross = crossing(pos, vel, self.gate_x)
                 y_goal = float(np.clip(cross, -self.max_y, self.max_y))

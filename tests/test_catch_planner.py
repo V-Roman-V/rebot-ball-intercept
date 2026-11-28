@@ -109,9 +109,24 @@ class PlannerSpeedTest(unittest.TestCase):
         at_line = min(plans, key=lambda tp: abs(tp[0] - t_true))[1]
         self.assertLess(abs(at_line.jaw_y - y_true), 0.005)
         self.assertIn("arrived", [p.phase for _, p in plans])
-        early = next(p for t, p in plans if t >= 0.1)                    # the time it announces is right from the start
-        self.assertLess(abs((0.1 + early.t_cross) - t_true), 0.03)
+        t0, early = next((t, p) for t, p in plans if p.phase == "tracking")   # the time it announces is right from the start
+        self.assertLess(abs((t0 + early.t_cross) - t_true), 0.03)
         self.assertLess(abs(self.height(at_line.q) - pl.jaw_height), 0.002)   # lowered to the catch height
+
+    def test_a_far_ball_is_followed_after_a_short_wait_a_near_one_at_once(self):
+        """The first motion of a ball far up the table is the hand letting it go: the jaw waits ROLL_WAIT."""
+        from eaiproject.real_intercept import ROLL_NEAR, ROLL_WAIT
+        pl = InterceptPlanner(PLANE, FRAME)
+        plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_NEAR + 0.25, 0.0], [-0.3, 0.1]), 0.8)
+        first = next(t for t, p in plans if p.phase == "tracking")
+        self.assertAlmostEqual(first, ROLL_WAIT, delta=1.5 / FPS)
+        self.assertTrue(all(abs(p.jaw_y) < 1e-9 for t, p in plans if t < first))
+        pl = InterceptPlanner(PLANE, FRAME)
+        plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_NEAR - 0.05, 0.0], [-0.3, 0.1]), 0.5)
+        self.assertLess(next(t for t, p in plans if p.phase == "tracking"), 0.05)
+        pl = InterceptPlanner(PLANE, FRAME)                              # a fast ball from far is inside ROLL_NEAR before the wait ends
+        plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_NEAR + 0.10, 0.0], [-1.0, 0.0]), 0.5)
+        self.assertLess(next(t for t, p in plans if p.phase == "tracking"), 0.13)
 
     def test_no_ball_or_a_receding_ball_does_not_move_the_jaw(self):
         pl = InterceptPlanner(PLANE, FRAME)

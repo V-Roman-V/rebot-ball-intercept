@@ -74,9 +74,10 @@ VEL_TC = 0.06                             # s: the target's speed is smoothed ov
 #   The plain tick-to-tick difference turns a target that wanders by 1 deg into +-1 rad/s, 8 Nm kicks
 #   through kd (28 Nov: the arm jerked sideways near the crossing); smoothed, a sustained move keeps its speed.
 DYNAMICS_PATH = ROOT / "config/arm_dynamics.json"    # the fitted joint parameters (./rig sysid-fit), for Dynamics
-REF_HZ = 10.0                             # Hz: how fast the reference follows the target (model feed-forward).
-#   Faster follows closer and passes more of the target's wander on as torque (28 Nov targets, simulated: the
-#   jaw's worst distance at the ball's arrival 25 / 15 / 9 mm at 6 / 10 / 16 Hz, 30 mm without the model)
+REF_HZ = 5.0                              # Hz: how fast the reference follows the target (model feed-forward).
+#   Faster follows closer and passes more of the target's wander on as torque. 28 Nov targets, simulated, at
+#   3 / 5 / 7 / 10 Hz: the jaw's worst distance at the ball's arrival 50 / 27 / 19 / 18 mm, the torque's change
+#   from one command to the next 0.6 / 1.2 / 1.7 / 2.3 N m rms on joint 1. At 10 Hz the real arm was restless.
 REF_ACC = np.array([40.0, 30.0, 30.0, 60.0, 60.0, 60.0])   # rad/s^2: the reference's acceleration limit, about what
 #   the torque caps allow (cap / inertia, less gravity). One scale for all joints: a straight move stays straight.
 REF_GAP = 0.25                            # s: a longer gap between two commands counts as this (a stalled program)
