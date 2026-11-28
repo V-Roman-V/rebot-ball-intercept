@@ -182,6 +182,8 @@ class RealArm:
             r = rs._handle(rs.bus.recv(rem))
             if r and r[0] == T_FEEDBACK and r[1] in MOTOR_IDS:
                 got.add(r[1])
+        while (m := rs.bus.recv(0.0)) is not None:           # the wait ended on one reply: the others came with it
+            rs._handle(m)
         fb = _empty()
         for j, mid in enumerate(MOTOR_IDS):
             f = rs.last_fb.get(mid)
