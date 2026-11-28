@@ -29,6 +29,9 @@ DEFAULT_HSV = ((5, 120, 120), (25, 255, 255))
 ROLL_WAIT, ROLL_NEAR = 0.2, 0.55             # s, m: a ball that starts toward the arm farther than ROLL_NEAR from the
 #   line is followed only after ROLL_WAIT: its first motion is the hand letting it go, not yet its roll
 #   (28 Nov: the first crossing predictions were 25-81 cm off). Nearer than that there is no time to wait.
+CROSS_SMOOTH = 0.4                           # the predicted crossing is smoothed over this share of the ball's time to the
+#   line. 28 Nov 16:32, 31 rolls replayed through the planner: the jaw's target changed direction 5 times per roll
+#   (median), smoothed once; where it stands when the ball arrives is the same (30 of 31 within the jaw both ways)
 PUSH_HOLD = 0.15                             # s: the jaw stays at the end of its push stroke this long (the arm catches up)
 ROLL_CLEAR = 0.10                            # m: after a ball reached the line, the next one is followed only once a ball
 #   is seen further than ROLL_CLEAR before the line: a caught ball creeping on at the jaw, or found again there
@@ -223,6 +226,7 @@ class InterceptPlanner:
         self.way = []                                                # the commands of the way out, for the way back
         self.recentring, self.t_approach = False, None       # t_approach: since when a ball comes toward the arm
         self.caught = False                                  # a ball reached the line and is still at it (ROLL_CLEAR)
+        self.cross_s = None                                  # the predicted crossing, smoothed (CROSS_SMOOTH)
         self.env.data.qpos[self.env.arm_qadr] = self.q_home
 
     def recentre(self):
@@ -287,12 +291,23 @@ class InterceptPlanner:
             elif dist < ROLL_NEAR or now - self.t_approach >= ROLL_WAIT:
                 phase, self.recentring = "tracking", False
                 cross, t_cross = crossing(pos, vel, self.gate_x)
+                # The predicted crossing wanders with the tracker's velocity estimate, the more the further
+                # the ball is; so it is smoothed over CROSS_SMOOTH x the time the ball still needs: steady
+                # while there is time, the plain prediction as the ball arrives.
+                left = t_cross if t_cross is not None else dist / float(np.hypot(*vel))
+                if self.cross_s is None or left <= 0.0 or dt <= 0.0:
+                    self.cross_s = cross
+                else:
+                    self.cross_s += (1.0 - float(np.exp(-dt / (CROSS_SMOOTH * left)))) * (cross - self.cross_s)
+                cross = self.cross_s
                 y_goal = float(np.clip(cross, -self.max_y, self.max_y))
                 yaw_goal = float(np.clip(np.arctan2(-vel[1], -vel[0]), -self.max_yaw, self.max_yaw))
                 hover_goal = self.hover * float(np.clip((dist - 0.10) / 0.20, 0.0, 1.0))
         if phase == "home" and self.recentring:
             y_goal, yaw_goal = 0.0, 0.0
             self.recentring = abs(self.y_cmd) > 1e-4 or abs(self.yaw_cmd) > 1e-4
+        if phase != "tracking":
+            self.cross_s = None
         if self.stroke or self.way:                          # the push: out, PUSH_HOLD there, back to the line
             was = self.push_cmd
             if self.stroke and self.t_out is None:
