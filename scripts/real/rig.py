@@ -12,6 +12,7 @@
     ./rig track               ball tracking and the planned arm motion; the arm is NOT powered
     ./rig move                POWERED: the jaw passes along the intercept line at 60 / 35 / 20 mm
     ./rig catch               POWERED: the jaw follows the ball
+    ./rig replay [session]    a recorded catch session in the simulation's scene, next to its video (no hardware)
     ./rig sysid               POWERED: system identification run, chirps on all six joints (--dry-run first;
                               --sim rehearses it without hardware; docs/sysid.md)
     ./rig sysid-fit <run> [<run> ...]
@@ -50,6 +51,7 @@ TASKS = {                         # task -> (script, needs the camera)
     "track": ("track.py", True),
     "move": ("move.py", False),
     "catch": ("catch.py", True),
+    "replay": ("replay.py", False),
     "sysid": ("../sysid/collect.py", False),
     "sysid-fit": ("../sysid/fit.py", False),
 }
