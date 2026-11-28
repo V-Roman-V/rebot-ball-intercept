@@ -308,13 +308,23 @@ class LimitsTest(unittest.TestCase):
         q = np.radians([0.0, 30, 30, 0, 0, 0])
         a.last, a.t_last = q.copy(), None
         step = np.array([0.01, 0, -0.005, 0, 0, 0])
-        a.command(q + step)
-        np.testing.assert_allclose(a.last_v, step * arm.RATE, atol=1e-9)
-        self.assertAlmostEqual(dict((m, v) for m, _, v in sent[-6:])[1], 0.01 * arm.RATE, places=9)
-        a.command(q + step)                                                     # the target stopped
-        np.testing.assert_allclose(a.last_v, 0.0, atol=1e-9)
-        a.velocity = 0.0
+        for _ in range(60):                                                     # a steady move: its speed, after VEL_TC
+            q = q + step
+            a.t_last = None if a.t_last is None else a.t_last                   # (the clock is real: steps are 1 / RATE at most)
+            a.command(q)
+            time.sleep(1.0 / arm.RATE)
+        np.testing.assert_allclose(a.last_v, step * arm.RATE, rtol=0.25, atol=0.02)
+        self.assertEqual(sent[-6][0], 1)
+        self.assertAlmostEqual(sent[-6][2], a.last_v[0], places=9)
+        a.command(q + step)                                                     # one tick of to-and-fro: a fraction of it
         a.command(q)
+        self.assertLess(abs(a.last_v[0] - step[0] * arm.RATE), 0.6 * step[0] * arm.RATE)
+        for _ in range(40):                                                     # the target rests: the speed dies away
+            a.command(q)
+            time.sleep(1.0 / arm.RATE)
+        np.testing.assert_allclose(a.last_v, 0.0, atol=0.01)
+        a.velocity = 0.0
+        a.command(q + step)
         np.testing.assert_allclose(a.last_v, 0.0, atol=1e-9)
 
     def test_a_target_beyond_a_limit_is_clipped(self):

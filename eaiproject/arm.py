@@ -70,6 +70,9 @@ FF_RAMP = 1.0                             # s, gravity feed-forward ramps in aft
 # an audible buzz, 27 Nov 2026). A workaround until the motor's velocity can be filtered: the full
 # gain is back with the first target that moves.
 HOLD_KD = 0.3                             # fraction of MIT_KD while holding
+VEL_TC = 0.06                             # s: the target's speed is smoothed over this before it is sent (MIT).
+#   The plain tick-to-tick difference turns a target that wanders by 1 deg into +-1 rad/s, 8 Nm kicks
+#   through kd (28 Nov: the arm jerked sideways near the crossing); smoothed, a sustained move keeps its speed.
 HOLD_AFTER = 0.3                          # s of unchanged target before it applies
 
 
@@ -392,6 +395,7 @@ class Arm:
         self.t_move = None                                # when the target last changed (MIT: HOLD_KD)
         self.velocity = 1.0                               # share of the target's speed sent with it (MIT)
         self.last_v = np.zeros(6)                         # the speed sent with the last target (rad/s)
+        self.v = np.zeros(6)                              # the target's speed, smoothed over VEL_TC (rad/s)
         self.ff = 1.0                                     # gravity feed-forward scale (MIT)
         self.torque_orig: dict[int, float] = {}           # limit_torque before the run (MIT), restored on release
         self.gravity = Gravity() if control == "mit" else None
@@ -496,7 +500,9 @@ class Arm:
     def command(self, q) -> None:
         q = self.cfg.within(q, self.last)
         if self.control == "mit":
-            now, qd = time.monotonic(), None
+            now = time.monotonic()
+            if self.last is None or self.t_last is None:
+                self.v = np.zeros(6)                     # a new motion starts from rest
             if self.last is not None:
                 # MIT mode has no firmware speed limit: this is the backstop. The whole step is scaled
                 # (never joint by joint), so a limited target stays on the straight joint-space line to
@@ -507,11 +513,12 @@ class Arm:
                 if worst > self.speed * dt:
                     step *= self.speed * dt / worst
                 q = self.last + step
-                qd = self.velocity * step / dt           # the target's speed over this step (at most `speed`)
+                if dt > 0:                               # (two commands at the same instant say nothing about speed)
+                    self.v = self.v + (1.0 - np.exp(-dt / VEL_TC)) * (step / dt - self.v)
             if self.last is None or self.t_move is None or float(np.abs(q - self.last).max()) > 1e-6:
                 self.t_move = now
             self.last, self.t_last = q, now
-            self._send_mit(q, HOLD_KD if now - self.t_move > HOLD_AFTER else 1.0, qd)
+            self._send_mit(q, HOLD_KD if now - self.t_move > HOLD_AFTER else 1.0, self.velocity * self.v)
             return
         self.last = q
         for m, v in zip(ARM_IDS, self._motor(q)):
