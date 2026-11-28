@@ -588,6 +588,8 @@ class Arm:
         else:
             self.tv = self.tv + (1.0 - np.exp(-tick / REF_SPEED_TC)) * ((q - self.target) / tick - self.tv)
         self.target = np.array(q, float)
+        if not self.tv.any() and float(np.abs(self.target - self.r).max()) < 1e-4 and float(np.abs(self.rv).max()) < 1e-2:
+            self.r, self.rv = self.target.copy(), np.zeros(6)     # as good as there (0.006 deg): there
         r0, v0 = self.r, self.rv
         mean = self._advance(tick)                       # the coming tick, as planned now
         vel, acc = (self.r - r0) / tick, (self.rv - v0) / tick
@@ -649,7 +651,10 @@ class Arm:
         self.last, self.t_last = q0, None
         n = max(int(np.ceil(np.abs(q1 - q0).max() * 1.5 / (speed or MOVE_SPEED) * RATE)), 1)   # smoothstep: 1.5x the mean
         self.follow(q0 + ease(n)[:, None] * (q1 - q0))
-        time.sleep(settle)
+        if self.control == "mit" and self.dynamics is not None:
+            self.follow([q1] * max(int(round(settle * RATE)), 1))       # the reference settles on the pose
+        else:
+            time.sleep(settle)
         return self.read()
 
     def open_gripper(self, target: float = GRIP_OPEN) -> str | None:

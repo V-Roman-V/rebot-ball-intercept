@@ -18,8 +18,9 @@ intercept line instead of letting a limit cut the targets, so the jaw keeps its 
 --control mit (default): the motors' MIT mode with the simulation's PD gains and gravity feed-forward,
 the controller of the system-identification run, so its fitted sim parameters describe this arm; the
 torque is capped in the motors. Each target goes out with its speed (--velocity), so the motors'
-damping does not hold the arm back behind a moving target. --feedforward model goes further: the
-torque the planned motion needs is computed from the fitted arm model and sent too (Arm._follow). --control position: the motors' own position mode and current cap.
+damping does not hold the arm back behind a moving target. By default (--feedforward model) a smooth
+reference follows the targets and the torque it needs is computed from the fitted arm model and sent
+too (Arm._follow); --feedforward speed sends the targets as they come, with their speed. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
@@ -61,10 +62,10 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
-    ap.add_argument("--feedforward", choices=("speed", "model"), default="speed",
-                    help="mit: what goes with each target. speed: its speed (--velocity) and gravity torque. model: a "
-                         "smooth reference follows the targets and its speed and the torque the fitted arm model "
-                         "needs (inertia, damping, friction, gravity; config/arm_dynamics.json) are sent")
+    ap.add_argument("--feedforward", choices=("model", "speed"), default="model",
+                    help="mit: what goes with each target. model (default): a smooth reference follows the targets, and "
+                         "its speed and the torque the fitted arm model needs (inertia, damping, friction, gravity; "
+                         "config/arm_dynamics.json) are sent. speed: the target, its speed (--velocity), gravity torque")
     ap.add_argument("--reference-hz", type=float, default=arm_mod.REF_HZ,
                     help="--feedforward model: how fast the reference follows the targets, 4 .. 20 Hz (higher: closer "
                          "to the target, harder torque changes)")

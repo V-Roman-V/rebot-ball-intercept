@@ -128,6 +128,17 @@ class PlannerSpeedTest(unittest.TestCase):
         plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_NEAR + 0.10, 0.0], [-1.0, 0.0]), 0.5)
         self.assertLess(next(t for t, p in plans if p.phase == "tracking"), 0.13)
 
+    def test_a_caught_ball_creeping_at_the_line_is_not_a_new_roll(self):
+        from eaiproject.real_intercept import ROLL_CLEAR
+        pl = InterceptPlanner(PLANE, FRAME)
+        plans = self.run_roll(pl, Tracker([pl.gate_x + 0.30, 0.05], [-0.5, 0.0]), 1.0)       # reaches the line
+        self.assertEqual(plans[-1][1].phase, "arrived")
+        y = plans[-1][1].jaw_y
+        plans = self.run_roll(pl, Tracker([pl.gate_x + 0.04, 0.12], [-0.08, 0.02]), 0.4)     # creeps on, inside the margin
+        self.assertTrue(all(p.phase == "arrived" and abs(p.jaw_y - y) < 1e-9 for _, p in plans))
+        plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_CLEAR + 0.20, -0.1], [-0.5, 0.0]), 0.3)   # a new ball up the table
+        self.assertIn("tracking", [p.phase for _, p in plans])
+
     def test_no_ball_or_a_receding_ball_does_not_move_the_jaw(self):
         pl = InterceptPlanner(PLANE, FRAME)
         for trk in (Tracker(), Tracker([0.5, 0.2], [0.7, 0.0])):
