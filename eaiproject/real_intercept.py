@@ -195,11 +195,13 @@ class InterceptPlanner:
     (Arm.speed / the firmware's) is a backstop set above this one."""
 
     def __init__(self, plane, frame: rig_calib.TableFrame, mode: str = "forward",
-                 max_lateral_speed: float = 0.6, max_yaw_rate: float = 1.5,
+                 max_lateral_speed: float = 1.0, max_yaw_rate: float = 1.5,
                  max_y: float = rig_calib.LINE_HALF, max_yaw: float = 0.6, hover: float = 0.015, jaw_height: float | None = None,
                  max_joint_speed: float = 3.0, max_hover_speed: float = 0.15, push: float = 0.0,
                  max_push_speed: float = 1.0, push_aim: float | None = None, max_turn_rate: float = 8.0):
-        """jaw_height: fingertips above the table at the catch (m); None = the sim's (20 mm, forward mode).
+        """max_lateral_speed: the jaw's speed along the line (m/s) where the joints allow it; until 28 Nov
+        0.6, which then, with joints at 4 rad/s, was what held the jaw back on wide rolls.
+        jaw_height: fingertips above the table at the catch (m); None = the sim's (20 mm, forward mode).
         max_y: reach along the line. Up to 0.25 m the arm reaches every point with any heading; further out
         the jaw cannot face back towards the centre as far (yaw_range).
         plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame).
@@ -308,7 +310,7 @@ class InterceptPlanner:
         if not np.any(step):
             return
         cmd0, limit, frac = np.array([self.y_cmd, self.yaw_cmd, self.hover_cmd]), self.w_joint * dt, 1.0
-        for _ in range(4):
+        for _ in range(8):                               # (a shorter step is always slower: this ends)
             y, yaw, hover = cmd0 + frac * step
             yaw = float(np.clip(yaw, *self.yaw_range(y)))
             target = self.jaw_target(y, hover)
