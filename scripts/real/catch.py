@@ -101,7 +101,7 @@ def main() -> int:
     planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed)
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
-    log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase")}
+    log = {k: [] for k in ("t", "ball", "meas", "ball_px", "jaw", "q", "q_sent", "qd_sent", "tau_sent", "q_meas", "phase", "frame")}
     rolls, tip = [], Fingertip()          # per roll: time, ball y at the line, jaw y, ball speed, crossing seen (1) or predicted (0)
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
     try:
@@ -131,6 +131,7 @@ def main() -> int:
                 arm.command(p.q)
                 st = trk.state_at(now) if trk.ready else None
                 log["t"].append(now)
+                log["frame"].append((f.frame_number, f.hw_ts_ms, f.t_host))    # which camera frame, its camera and arrival times
                 log["ball"].append(np.r_[st.pos, st.vel] if st is not None else np.full(4, np.nan))
                 new = trk.history[-1] if trk.history and trk.history[-1][0] != last_meas_t else None
                 last_meas_t = trk.history[-1][0] if trk.history else None

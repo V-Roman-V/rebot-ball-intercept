@@ -79,6 +79,7 @@ REF_HZ = 10.0                             # Hz: how fast the reference follows t
 #   jaw's worst distance at the ball's arrival 25 / 15 / 9 mm at 6 / 10 / 16 Hz, 30 mm without the model)
 REF_ACC = np.array([40.0, 30.0, 30.0, 60.0, 60.0, 60.0])   # rad/s^2: the reference's acceleration limit, about what
 #   the torque caps allow (cap / inertia, less gravity). One scale for all joints: a straight move stays straight.
+REF_GAP = 0.25                            # s: a longer gap between two commands counts as this (a stalled program)
 HOLD_AFTER = 0.3                          # s of unchanged target before it applies
 
 
@@ -568,8 +569,8 @@ class Arm:
         if self.r is None or self.last is None or self.t_last is None:       # a new motion starts from rest, where the arm is
             self.r, self.rv = np.array(q if self.last is None else self.last, float), np.zeros(6)
         else:
-            tick = min(now - self.t_last, 2.0 / RATE)
-            if tick > 0:
+            tick = min(now - self.t_last, REF_GAP)       # the real time since the last command: a slow loop
+            if tick > 0:                                 # must not slow the reference down
                 self._advance(tick)                      # where the reference is now (it followed the last target)
             else:
                 tick = 1.0 / RATE
