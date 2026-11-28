@@ -29,7 +29,8 @@ DEFAULT_HSV = ((5, 120, 120), (25, 255, 255))
 ROLL_WAIT, ROLL_NEAR = 0.3, 0.45             # s, m: a ball that starts toward the arm farther than ROLL_NEAR from the
 #   line is followed only after ROLL_WAIT: its first motion is the hand letting it go, not yet its roll
 #   (28 Nov: the first crossing predictions were 25-81 cm off). Nearer than that there is no time to wait.
-TRACKED = ((0.12, 1.00), (-0.36, 0.38))      # tracked region of the real table, table axes: x down it, y across (m)
+TRACKED = ((0.12, 1.60), (-0.50, 0.50))      # tracked region of the real table, table axes: x down it, y across (m).
+#   Up the table it ends 1.2 m before the intercept line (until 28 Nov 0.6 m: a ball released further up was seen late)
 
 
 def table_z(plane, x, y) -> float:
