@@ -182,6 +182,27 @@ class PlannerSpeedTest(unittest.TestCase):
                 self.assertTrue(all(p.ik_err < 0.002 for _, p in plans))
         self.assertLess(when["forward"], when["ball"])
 
+    def test_push_aimed_at_the_centre_line_turns_first_then_strokes_towards_it(self):
+        for start, vel in (([0.90, 0.05], [-0.6, 0.35]), ([0.90, 0.0], [-0.6, -0.4]), ([0.90, 0.30], [-0.6, -0.25])):
+            pl = InterceptPlanner(PLANE, FRAME, push=0.10, push_aim=0.60)
+            trk, plans, pushes = Tracker(start, vel), [], []
+            for i in range(int(2.8 * FPS)):
+                plans.append(pl.plan(trk.at(i / FPS), i / FPS))
+                pushes.append(pl.push_cmd)
+            q, pushes = np.array([p.q for p in plans]), np.array(pushes)
+            arrived = next(i for i, p in enumerate(plans) if p.phase == "arrived")
+            first, out = int(np.argmax(pushes > 0)), int(np.argmax(pushes))
+            tip = np.array([pl.fingertip(x) for x in q])
+            xy = np.array([FRAME.table_xy(p[:2]) for p in tip])
+            self.assertLess(np.abs(xy[arrived - 1:first] - xy[arrived - 1]).max(), 0.002)       # the turn: on the spot
+            move = xy[out] - xy[arrived - 1]
+            want = np.array([pl.gate_x + 0.60, 0.0]) - xy[arrived - 1]
+            self.assertAlmostEqual(float(np.linalg.norm(move)), 0.10, delta=0.003)
+            self.assertLess(abs(np.degrees(np.arctan2(move[1], move[0]) - np.arctan2(want[1], want[0]))), 1.0)   # at the aim point
+            self.assertLess(np.abs(tip[arrived - 1:, 2] - tip[arrived - 1, 2]).max(), 0.002)    # at its height all the way
+            np.testing.assert_allclose(q[-1], q[arrived - 1], atol=1e-12)                       # and back in the pose it left
+            self.assertLessEqual(np.abs(np.diff(q, axis=0)).max() * FPS, 3.0 * 1.03)
+
     def test_no_ball_or_a_receding_ball_does_not_move_the_jaw(self):
         pl = InterceptPlanner(PLANE, FRAME)
         for trk in (Tracker(), Tracker([0.5, 0.2], [0.7, 0.0])):

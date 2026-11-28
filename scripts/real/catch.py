@@ -23,8 +23,9 @@ reference follows the targets and the torque it needs is computed from the fitte
 too (Arm._follow); --feedforward speed sends the targets as they come, with their speed. --control position: the motors' own position mode and current cap.
 In both, the arm's own speed limit is a backstop 25 % above --joint-speed.
 --face forward: the jaw does not turn to the ball's direction but always faces straight up the table.
---push CM: when the ball has reached the line the jaw strokes that far the way it faces (back along the
-ball's path) and returns to the line: the ball is sent back the way it came.
+--push CM: when the ball has reached the line the jaw turns to face the point --aim cm up the table on its
+centre line (default 60), strokes that far towards it and returns to the line the same way: the ball is
+sent to the middle of the table. --aim 0: no turn, it pushes the way it faces.
 Each roll is scored when the ball reaches the line: where it crossed against where the jaw was (the
 measured joints in MIT control, the commanded pose otherwise), and a summary is printed at the end.
 Commands, ball states and the roll scores are saved to outputs/hardware/catch_<time>.npz, and the
@@ -98,6 +99,9 @@ def main() -> int:
                     help="gripper opening for the catch, motor rad (0.1 .. 5 = open; 0 = not powered, open it by hand)")
     ap.add_argument("--control", choices=("mit", "position"), default="mit",
                     help="mit: the sim's PD gains + gravity feed-forward (as identified); position: the motors' own loop")
+    ap.add_argument("--aim", type=float, default=60.0, metavar="CM",
+                    help="--push: before the stroke the jaw turns to face the point this far up the table from the "
+                         "line, on the table's centre line, and pushes the ball there (0: it pushes the way it faces)")
     ap.add_argument("--face", choices=("ball", "forward"), default="ball",
                     help="ball: the jaw turns to face the ball's direction of travel. forward: it always faces straight up "
                          "the table (less wrist motion, so faster sideways; a ball at an angle enters the jaw at that angle)")
@@ -145,6 +149,7 @@ def main() -> int:
     trk, clock = make_tracker(calib, rig_map), HostClock()
     planner = InterceptPlanner(plane, rig_map.frame, jaw_height=args.height / 1000, max_joint_speed=args.joint_speed,
                                push=min(max(args.push, 0.0), 20.0) / 100,
+                               push_aim=args.aim / 100 if args.aim > 0 else None,
                                **({"max_yaw": 0.0} if args.face == "forward" else {}))
     gx = planner.gate_x
     proj = lambda P: calib.project(np.atleast_2d(np.asarray(P, float))).round().astype(int)
@@ -155,7 +160,8 @@ def main() -> int:
     show_note(WIN, "ENTER in the terminal powers the arm; the picture starts when it waits at the line", *size)
     try:
         print(f"control: {args.control}" + (f", feed-forward: {args.feedforward}" if args.control == "mit" else "")
-              + f", jaw facing: {args.face}" + (f", push {args.push:g} cm" if args.push > 0 else ""), flush=True)
+              + f", jaw facing: {args.face}" + (f", push {args.push:g} cm" + (f" at the centre line {args.aim:g} cm up" if args.aim > 0 else " the way it faces")
+                 if args.push > 0 else ""), flush=True)
         with arm_mod.powered(speed=BACKSTOP * args.joint_speed, grip=args.grip or None, control=args.control,
                              velocity=min(max(args.velocity, 0.0), 1.0),
                              dynamics=args.feedforward == "model",

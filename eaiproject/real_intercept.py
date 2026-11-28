@@ -197,12 +197,15 @@ class InterceptPlanner:
                  max_lateral_speed: float = 0.6, max_yaw_rate: float = 1.5,
                  max_y: float = 0.30, max_yaw: float = 0.6, hover: float = 0.015, jaw_height: float | None = None,
                  max_joint_speed: float = 3.0, max_hover_speed: float = 0.15, push: float = 0.0,
-                 max_push_speed: float = 1.0):
+                 max_push_speed: float = 1.0, push_aim: float | None = None, max_turn_rate: float = 8.0):
         """jaw_height: fingertips above the table at the catch (m); None = the sim's (20 mm, forward mode).
         max_y: reach along the line (+-0.30 m is reachable at catch height with any jaw heading).
         plane, frame: the table plane and the table axes of the rig map (RigMap.plane, RigMap.frame).
         push: when the ball has reached the line, the jaw strokes this far (m) the way it faces, back along
-        the ball's path, and returns (stroke_path): the ball is sent back up the table. 0 = it only blocks."""
+        the ball's path, and returns (stroke_path): the ball is sent back up the table. 0 = it only blocks.
+        push_aim: before the stroke the jaw turns to face the point this far (m) up the table from the
+        intercept line, on the table's centre line, so the ball is sent there (None: no turn)."""
+        self.push_aim, self.w_turn = push_aim, max_turn_rate
         self.push, self.v_push = push, max_push_speed
         self.env = BallInterceptEnv(mode, jaw_height=jaw_height)
         self.plane, self.frame = plane, frame
@@ -250,23 +253,31 @@ class InterceptPlanner:
 
     def stroke_path(self, dt: float = 1.0 / 60.0) -> list:
         """The push, planned whole when the ball has reached the line: (how far out, joint pose) for every
-        control tick. From the pose the jaw is in: out the way it faces at its height, as far as asked or
-        as the arm reaches there; PUSH_HOLD; back through the same poses. No joint moves faster than
-        max_joint_speed, and the last pose is the first."""
-        limit, q, p = self.w_joint * dt, self.q_cmd.copy(), 0.0
+        control tick. From the pose the jaw is in: with `push_aim`, turn on the spot to face the point
+        that far up the table on its centre line; then out the way it faces at its height, as far as
+        asked or as the arm reaches there; PUSH_HOLD; back through the same poses. No joint moves
+        faster than max_joint_speed, and the last pose is the first."""
+        limit, q, p, yaw = self.w_joint * dt, self.q_cmd.copy(), 0.0, self.yaw_cmd
+        aim = yaw if self.push_aim is None else float(np.arctan2(-self.y_cmd, self.push_aim))
         out = [(p, q)]
-        while self.push - p > 1e-9:
-            step, frac = min(self.push - p, self.v_push * dt), 1.0
+        while abs(aim - yaw) > 1e-9 or self.push - p > 1e-9:
+            turning = abs(aim - yaw) > 1e-9          # first the turn, then the stroke
+            d_yaw = float(np.clip(aim - yaw, -self.w_turn * dt, self.w_turn * dt)) if turning else 0.0
+            d_p = 0.0 if turning else min(self.push - p, self.v_push * dt)
+            frac = 1.0
             for _ in range(4):
-                target = self.jaw_target(self.y_cmd, self.hover_cmd, p + frac * step, self.yaw_cmd)
-                qn = self.env.ik_jaw(*target, yaw=self.yaw_cmd + self.turn, q0=q, iters=40)
+                target = self.jaw_target(self.y_cmd, self.hover_cmd, p + frac * d_p, yaw + frac * d_yaw)
+                qn = self.env.ik_jaw(*target, yaw=yaw + frac * d_yaw + self.turn, q0=q, iters=40)
                 reached, worst = self.env.jaw_error(qn, *target) <= 0.002, float(np.abs(qn - q).max())
                 if reached and worst <= limit * 1.02:
                     break
                 frac *= 0.9 * limit / max(worst, 1e-9) if reached else 0.5
             else:
-                break                                # as far as the arm reaches here
-            q, p = qn, p + frac * step
+                if turning:
+                    aim = yaw                        # as far round as the arm turns here: push that way
+                    continue
+                break                                # as far out as the arm reaches here
+            q, p, yaw = qn, p + frac * d_p, yaw + frac * d_yaw
             out.append((p, q))
         return out[1:] + [out[-1]] * int(round(PUSH_HOLD / dt)) + out[-2::-1]
 
