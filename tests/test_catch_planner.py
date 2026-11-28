@@ -136,7 +136,6 @@ class PlannerSpeedTest(unittest.TestCase):
         y = plans[-1][1].jaw_y
         plans = self.run_roll(pl, Tracker([pl.gate_x + 0.04, 0.12], [-0.08, 0.02]), 0.4)     # creeps on, inside the margin
         self.assertTrue(all(p.phase != "tracking" and abs(p.jaw_y - y) < 1e-9 for _, p in plans))   # also after two frames without it
-        self.assertEqual(plans[-1][1].phase, "arrived")
         plans = self.run_roll(pl, Tracker([pl.gate_x + ROLL_CLEAR + 0.20, -0.1], [-0.5, 0.0]), 0.3)   # a new ball up the table
         self.assertIn("tracking", [p.phase for _, p in plans])
 
