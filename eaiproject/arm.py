@@ -74,10 +74,14 @@ VEL_TC = 0.06                             # s: the target's speed is smoothed ov
 #   The plain tick-to-tick difference turns a target that wanders by 1 deg into +-1 rad/s, 8 Nm kicks
 #   through kd (28 Nov: the arm jerked sideways near the crossing); smoothed, a sustained move keeps its speed.
 DYNAMICS_PATH = ROOT / "config/arm_dynamics.json"    # the fitted joint parameters (./rig sysid-fit), for Dynamics
-REF_HZ = 5.0                              # Hz: how fast the reference follows the target (model feed-forward).
-#   Faster follows closer and passes more of the target's wander on as torque. 28 Nov targets, simulated, at
-#   3 / 5 / 7 / 10 Hz: the jaw's worst distance at the ball's arrival 50 / 27 / 19 / 18 mm, the torque's change
-#   from one command to the next 0.6 / 1.2 / 1.7 / 2.3 N m rms on joint 1. At 10 Hz the real arm was restless.
+REF_HZ = 4.0                              # Hz: how fast the reference follows the target (model feed-forward).
+#   Faster follows closer and passes more of the target's wander on as torque.
+REF_SPEED_TC = 0.12                       # s: the target's own speed, smoothed over this, is given to the reference too,
+#   so in a long steady move it does not trail the target by 2 / (2 pi REF_HZ), while a target that only wanders
+#   has no steady speed and is still smoothed at REF_HZ. A target that stands has none at once.
+#   28 Nov 16:11 targets, simulated (reference behind the target in fast moves / the torque's change per command on
+#   joint 1 / the jaw's worst distance at the ball's arrival): 5 Hz alone 22 mm, 1.0 N m, 31 mm; 10 Hz alone
+#   13 mm, 2.1 N m, 15 mm; 4 Hz with the speed 13 mm, 1.4 N m, 16 mm.
 REF_ACC = np.array([40.0, 30.0, 30.0, 60.0, 60.0, 60.0])   # rad/s^2: the reference's acceleration limit, about what
 #   the torque caps allow (cap / inertia, less gravity). One scale for all joints: a straight move stays straight.
 REF_GAP = 0.25                            # s: a longer gap between two commands counts as this (a stalled program)
@@ -439,6 +443,7 @@ class Arm:
         self.ref_hz = REF_HZ
         self.dynamics = None                              # a Dynamics: model feed-forward (see _follow)
         self.r, self.rv, self.target = None, np.zeros(6), None     # the reference (angle, speed) and what it follows
+        self.tv = np.zeros(6)                             # the target's own speed, smoothed (rad/s)
         self.ff = 1.0                                     # gravity feed-forward scale (MIT)
         self.torque_orig: dict[int, float] = {}           # limit_torque before the run (MIT), restored on release
         self.gravity = Gravity() if control == "mit" else None
@@ -543,13 +548,14 @@ class Arm:
         return self.cfg.to_model(q)
 
     def _advance(self, dt: float) -> np.ndarray:
-        """Move the reference for dt towards the target: a critically damped second-order follower, the
-        same for every joint, its acceleration within REF_ACC, its speed within `speed` and within what
+        """Move the reference for dt towards the target: a critically damped second-order follower of the
+        target and its smoothed speed (REF_SPEED_TC), the same for every joint, its acceleration within REF_ACC, its speed within `speed` and within what
         still lets it stop before the target (each by one scale for all joints). Returns its mean angle over dt."""
-        w, n = 2 * np.pi * self.ref_hz, max(int(np.ceil(dt / 0.001)), 1)
+        n = max(int(np.ceil(dt / 0.001)), 1)
         h, mean = dt / n, np.zeros(6)
         for _ in range(n):
-            a = w * w * (self.target - self.r) - 2 * w * self.rv
+            w = 2 * np.pi * self.ref_hz
+            a = w * w * (self.target - self.r) + 2 * w * (self.tv - self.rv)
             a = a / max(1.0, float(np.abs(a / REF_ACC).max()))
             self.rv = self.rv + h * a
             self.rv = self.rv / max(1.0, float(np.abs(self.rv).max()) / self.speed)
@@ -566,8 +572,8 @@ class Arm:
         them, and what is sent is that reference over the coming tick (the command is held that long):
         its mean angle, its mean speed, and the torque the model needs for them and for its mean
         acceleration (Dynamics). The motors' gains then only correct what the model gets wrong."""
-        tick = 1.0 / RATE
-        if self.r is None or self.last is None or self.t_last is None:       # a new motion starts from rest, where the arm is
+        tick, fresh = 1.0 / RATE, self.r is None or self.last is None or self.t_last is None
+        if fresh:                                        # a new motion starts from rest, where the arm is
             self.r, self.rv = np.array(q if self.last is None else self.last, float), np.zeros(6)
         else:
             tick = min(now - self.t_last, REF_GAP)       # the real time since the last command: a slow loop
@@ -577,6 +583,10 @@ class Arm:
                 tick = 1.0 / RATE
         if self.target is None or self.t_move is None or float(np.abs(q - self.target).max()) > 1e-6:
             self.t_move = now
+        if self.target is None or fresh or float(np.abs(q - self.target).max()) < 1e-9:
+            self.tv = np.zeros(6)                        # a target that stands has no speed: the reference settles on it
+        else:
+            self.tv = self.tv + (1.0 - np.exp(-tick / REF_SPEED_TC)) * ((q - self.target) / tick - self.tv)
         self.target = np.array(q, float)
         r0, v0 = self.r, self.rv
         mean = self._advance(tick)                       # the coming tick, as planned now
