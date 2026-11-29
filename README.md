@@ -23,8 +23,8 @@ Intel RealSense D435i.
 | Real camera: 60 fps stream, located from table markers mapped in the arm's frame | ✅ 0.6 px, touches 1.7 mm |
 | Real tracking in shadow mode (arm unpowered) | ✅ tested on the rig |
 | Powered: jaw along the intercept line (all joints, motor position mode) | ✅ tested on the rig |
-| Actuator system identification (chirps on the real arm, CMA-ES fit of the sim's joint parameters) | ✅ first run and fit, 27 Nov 2026: joint error on held-out motion 1.7° → 0.7°; more data planned |
-| Powered: interception of a rolled ball (MIT mode: sim PD gains + gravity feed-forward) | ✅ first real catches, 27 Nov 2026: the jaw within its ±28 mm catch width for 23 of 26 rolls inside its reach; rolls faster than 0.6 m/s are still missed |
+| Actuator system identification (chirps on the real arm, CMA-ES fit of the sim's joint parameters) | ✅ two clean runs and a fit, 28 Nov 2026: joint error on held-out motion 0.40° → 0.22°; the fitted model drives the controller's feed-forward torque |
+| Powered: interception of a rolled ball (MIT mode: smooth reference + model feed-forward; optional push back) | ✅ 28 Nov 2026: the jaw within its ±28 mm catch width for 210 of 236 rolls inside its reach over the last seven sessions (best 24 of 25); rolls faster than 1.2 m/s are still mostly missed. [The story](docs/project_story.md) |
 
 ## Repository layout
 
