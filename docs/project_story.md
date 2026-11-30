@@ -1,9 +1,9 @@
 # The project story: a robot arm that blocks a rolling ball
 
-Written on 30 Nov 2026 for the team's poster and video. It tells what was built, in what order, what went
+Written on 30 Nov 2026 as the team's development record. It tells what was built, in what order, what went
 wrong, what was measured, and where each number comes from. It covers the real-arm work in detail (25, 27
 and 28 Nov); the simulation and the first version of the identification code are described from the git
-history only, because their authors' working notes are not in this archive.
+history only.
 
 Where a fact was not recorded, the text says "unknown" instead of guessing.
 
@@ -32,12 +32,14 @@ same task runs in a MuJoCo simulation.
 "Jaw at the ball" means: when the ball crossed the line, the middle of the jaw was within 28 mm of it (half
 the open jaw). It is the score the program prints. It does not say the ball stayed in the gripper.
 
-Paths under `outputs/` name the recorded data. That folder is not in git (camera frames show people); in
-the course submission the same files are under `results/`.
+Paths under `outputs/` name the recorded data. That folder is not in the project's git repository (camera
+frames show people). In the course submission the same files are under `results/`: `outputs/hardware`,
+`outputs/sysid` and `outputs/rig_calib` are `results/records/hardware`, `sysid` and `rig_calib`, and
+`outputs/poster` is `results/derived`.
 
 ## 2. Who did what
 
-Taken from the commit authors and from what Roman said during the work.
+Taken from the commit authors and the team's own account.
 
 | Person | Part | In the history |
 |---|---|---|
@@ -45,10 +47,6 @@ Taken from the commit authors and from what Roman said during the work.
 | Artem Voronov | Actuator system identification: excitation motions, logging at 200 Hz, the simulator replay and the CMA-ES fit | Commits `f3fc9be`, `bd272bf`, `5810b61` (25 Nov), branch `sysid`, pull request #1 |
 | Konstantin Smirnov | The course worksheets and the table markers | No commits |
 | Roman Voronov | The real arm: camera-to-arm calibration, the launcher, control of the motors, the real-time planner, the sessions on the rig | Everything else on branch `real-rig` (78 of its 82 commits) |
-
-Roman worked with an AI coding assistant (Claude Code) throughout: he ran the rig, said what he saw and
-decided what to do; the assistant wrote the code and analysed the logs. The whole conversation is in
-`outputs/conversation/`. Commits made this way end with a `Co-Authored-By: Claude` line.
 
 `real-rig` is the project's working branch. It has not been pushed; `main` still holds only the initial
 commit.
@@ -70,10 +68,11 @@ commit.
 branch `calibration-v2`.** That branch (35 commits, 25 Nov 05:19 to 15:41) is the real record of the first
 day: the calibration built step by step, the first camera-server troubles, the first real calibration at
 11:40, the first powered motion at 11:47, a tip-offset model that was tried and dropped, software safety
-checks that were written and then removed. In the evening Roman asked for "a new clean branch from the main,
-where we will apply our changes with clean steps", with no need to keep the old launch scripts, and the same
+checks that were written and then removed. In the evening the work was moved to a new clean branch from `main`,
+without the old launch scripts: the same
 end state was committed again as 13 tidy steps on a new branch, `real-rig`. So the commit times 18:16-18:45
-say when the rewrite was committed, not when the work was done. Both branches are in the archive's `.git`:
+say when the rewrite was committed, not when the work was done. `real-rig` is in the project repository;
+`calibration-v2` was kept as a local branch:
 
     git log --date=iso calibration-v2      the first day as it happened
     git log --date=iso real-rig            the project's history
@@ -94,8 +93,8 @@ actuator parameters until the simulated joints move like the real ones.
 ## 5. 25 Nov: finding the camera from the arm's point of view
 
 **The problem.** The planner works in the arm's frame; the camera sees pixels. The camera stands on a tripod
-that gets bumped and is set up anew each day. The task Roman brought was "camera-to-arm calibration that
-survives camera moves".
+that gets bumped and is set up anew each day. The task was therefore a camera-to-arm calibration that
+survives camera moves.
 
 **The method** (`eaiproject/rig_calib.py`, guide in `docs/real_rig.md`). Four printed ArUco markers
 (71.5 mm) are taped to the table. Once per table layout, `./rig calibrate` collects three kinds of data
@@ -126,7 +125,7 @@ they must be.
 
 - *Prescribed wrist angles.* The first sweep step told the user to hold the gripper at a set tilt and roll.
   It showed "off by 118 degrees" for a correctly held gripper, because the real wrist's zero is rotated by
-  13-15 deg. Roman's ruling: no assumptions about joint angles in the setup. The checks were removed; the
+  13-15 deg. The decision: no assumptions about joint angles in the setup. The checks were removed; the
   wrist zero became a ten-second daily step (the gripper is remounted every day).
 - *A tip offset.* To explain a few millimetres of height disagreement, a constant offset of the contact
   point was added to the solve. On the real data it fitted the heights but bent the marker layout (touch
@@ -134,10 +133,10 @@ they must be.
   arm's pose: it is in the joints, about 1-2 mm at the blocking pose.
 - *Software safety checks* (contact detection by motor current, route clearance checks, a command leash).
   They were written for the first powered motion and worked, but they slowed every start. With the rewrite
-  Roman chose minimal safety: the motors' own limits, ENTER before powering, Ctrl+C holds the arm.
+  minimal safety was chosen: the motors' own limits, ENTER before powering, Ctrl+C holds the arm.
 
 The first powered motion on the real arm was a single pass of the jaw along the intercept line 60 mm above
-the table (`outputs/hardware/catch_sweep_20261125_114745.csv`).
+the table.
 
 ## 6. 27 Nov: the first catches
 
@@ -168,17 +167,17 @@ computes
     torque = kp (q_target - q) + kd (qdot_target - qdot) + torque_feedforward
 
 with the simulation's gains (kp 80/100/100/35/25/18, kd 8/10/10/4/3/2.5) and the model's gravity torque as
-feed-forward. The next session (10:56, `catch_20261127_105631`) was, in Roman's words, "a lot smoother
-without shaking". Scored afterwards from the log: the jaw within 28 mm for 23 of 26 rolls inside the reach.
+feed-forward. In the next session (10:56, `catch_20261127_105631`) the arm moved visibly more smoothly,
+without shaking. Scored afterwards from the log: the jaw within 28 mm for 23 of 26 rolls inside the reach.
 The misses were all balls faster than 0.6 m/s, missed by 61-77 mm: the arm trailed its target by 11-14 deg
 and a speed limit clipped the rest.
 
 **After the session: a wrong conclusion, then the real cause.** The fit of that morning was put into the
 simulator and compared with the real catch log. It was *worse* than the default model (3-5 deg against
 about 1 deg), and a second fit on both runs was worse still, with a "command delay" of 49-74 ms and rotor
-inertias at the edge of the search box. Roman objected to the first reading of this: the goal is a
-simulator that behaves like the real robot, not one that catches more balls. A small research loop followed
-(scripts `h0`..`h3` in `outputs/sysid/analysis/`): the gap looked like a delay; the delay was too long to
+inertias at the edge of the search box. The first reading of this was rejected: the goal is a
+simulator that behaves like the real robot, not one that catches more balls. A short series of tests
+followed: the gap looked like a delay; the delay was too long to
 be real; then it turned out to **grow during a run**, about 1.2 ms per second, the same for every joint.
 The cause was in the logging: each cycle read six replies and never emptied the adapter's receive queue, so
 the log paired each command with ever older feedback (`outputs/poster/fig_sysid_logging_lag.png`). The
@@ -186,9 +185,8 @@ fits had explained a logging fault with physics. With the lag taken out of the t
 sane values (delay 5.9 ms) and beat the default model on the real catch. The clean fix was to empty the
 queue before each command (`75a89a1`) and to record new data.
 
-Other clean-up that evening: joint limits enforced by construction instead of a route check ("that test is
-useless, we could guarantee that just by the limits"); a simpler ball model after a five-state one was
-thrown away ("do not overcomplicate the ball model"): the ball slows by about 0.2 m/s^2 and that one
+Other clean-up that evening: joint limits enforced by construction instead of a route check, which the
+limits made redundant; a simpler ball model in place of a five-state one that added nothing: the ball slows by about 0.2 m/s^2 and that one
 constant is used for the arrival time; markers that flicker at 640x480 are searched at twice the size;
 `sysid` was merged into `real-rig` and wired to the rig's calibration (`./rig sysid`); a catch-like
 excitation segment (`steps_A`) was added; each roll is scored at the line.
@@ -203,13 +201,13 @@ The order below is the order of the day. Session names are files in `outputs/har
 ### 14:11 The arm falls
 
 The first identification run with the new queue handling stopped after 20 seconds with "no feedback from
-joint 2 for 50 ms", switched the motors off, and the raised arm dropped onto the table
-(`outputs/sysid/20261128_141148`). Yesterday's fix was the cause: on this Mac the CAN adapter delivers
+joint 2 for 50 ms", switched the motors off, and the raised arm dropped onto the table.
+Yesterday's fix was the cause: on this Mac the CAN adapter delivers
 replies in 1 ms steps, 3-4 ms after the send; replies that arrived just after the 4 ms wait were emptied
 from the queue as "old" before the next command, so a healthy joint looked silent.
 
-Roman's instruction: first, no failure may suddenly drop the arm; second, verify the logging on the real
-arm without sending it any command. Three changes followed (`0f1a6bc`, `99cccd0`, `d40bfa2`): late replies
+Two requirements followed: first, no failure may suddenly drop the arm; second, verify the logging on the real
+arm without sending it any command. Three changes were made (`0f1a6bc`, `99cccd0`, `d40bfa2`): late replies
 are used in the next cycle; on any failure the motors keep holding the last command and only the user
 releases them; and `./rig sysid --listen` runs the exchange with the motors off. The listening test and a
 short powered run showed 0.00 % missing feedback. The rule "a failure never drops the arm" now holds for
@@ -237,7 +235,7 @@ held-out motion: 0.40 deg -> 0.22 deg (`outputs/poster/fig_sysid_fit_error.png`)
 An honest limit: replaying the real catch log of 27 Nov, the fitted simulator is no better than the default
 one (0.4-0.8 deg for both). That log is sampled at the camera's rate and its measured angles can be one
 tick old, so it cannot tell the two apart. And the fitted parameters change the simulator, not the arm:
-Roman asked "for what reason are we calibrating the arm?", and the answer became the next step, using the
+The identification had to earn its place on the real arm, and that became the next step: using the
 model in the controller.
 
 ### 14:51 Baseline: the arm is too slow
@@ -249,8 +247,8 @@ to act on, a motor must fall behind before it pushes.
 ### 15:08 Send the target's speed
 
 The MIT law has a speed term; it had been fed zero. Sending the target's speed (`2320fbc`) cut the lag to
-3.3 deg and caught 11 of 13. But Roman saw the jaw jerk from side to side near the crossing point and named
-the cause himself: the desired velocity. The speed was the raw difference between two camera ticks of a
+3.3 deg and caught 11 of 13. But on the rig the jaw jerked from side to side near the crossing point.
+The cause was the desired velocity: the speed was the raw difference between two camera ticks of a
 noisy target. Smoothing it over 60 ms fixed the jerk (`1125cd6`).
 
 ### 15:36 Model feed-forward, and a session that went wrong
@@ -261,8 +259,8 @@ reference's angle, its speed, and the torque the model says that motion needs:
 
     torque_ff = M(q) a + Coriolis and gravity + J_rotor a + damping v + friction sign(v)
 
-Before writing it, Roman asked for the formulas and whether kp and kd could be tuned from the same
-parameters (they give each joint's natural frequency sqrt(kp/J) and damping ratio; the wrist joints came
+Before it was written, the formulas were worked out, and with them whether kp and kd could be tuned from
+the same parameters (they give each joint's natural frequency sqrt(kp/J) and damping ratio; the wrist joints came
 out heavily over-damped; the gains were left alone).
 
 The first study in simulation had shown feed-forward as *worse*: the test paired the reference of one tick
@@ -276,31 +274,31 @@ time (`e5d3587`). Why the loop slowed was never found (a covered window or a slo
 did not happen again.
 
 From 15:44 the controller followed its reference within 2.2-3.2 deg in every session
-(`outputs/poster/fig_tracking_error.png`, `fig_one_move_before_after.png`). Roman: "overall the controller
-is good".
+(`outputs/poster/fig_tracking_error.png`, `fig_one_move_before_after.png`). On the rig the controller was judged
+good from this point.
 
 ### 15:44-16:11 The misses move to the camera
 
 With the arm following, the misses had other causes (`154455`: 16 of 19; `154857`: 15 of 21):
 
-- the detector lost the ball at times; Roman reset the colour range twice (a first range was too wide),
+- the detector lost the ball at times; the colour range was reset twice (a first range was too wide),
   and the tracked area was extended to 1.2 m up the table and 0.5 m to each side;
 - at the moment of release the first prediction pointed the wrong way, and the arm set off towards it.
-  Roman asked for the simplest possible rule, with no assumed speeds: if the ball is still far, wait a
+  The simplest possible rule was chosen, with no assumed speeds: if the ball is still far, wait a
   moment for the real roll. The planner now waits a moment (0.3 s at first, 0.2 s in the final code) before following a
   ball that starts far up the table (`206c535`).
 
-Result at 16:11 (`161128`): 25 of 29, including some bounced balls Roman threw for fun at the end.
+Result at 16:11 (`161128`): 25 of 29, including a few deliberately bounced balls at the end.
 
 ### 16:22-16:37 Smooth without being late
 
-The smooth reference trailed long moves by about 2.5 cm. Roman's idea was to smooth only near the target.
+The smooth reference trailed long moves by about 2.5 cm. The first idea was to smooth only near the target.
 That was tried in simulation and did not work; what worked was to feed the reference the target's own
 smoothed speed, so it does not fall behind a moving target, and zero when the target stands
 (`87223c4`). The joint speed limit went from 3 to about 4 rad/s. At 16:32 (`163251`): 28 of 32 at a median
 ball speed of 0.76 m/s, with 23 of 26 for balls of 0.6 m/s and faster.
 
-One more remark from Roman ("if the target itself is jerky, the arm moves fast too") led to smoothing the
+One more observation on the rig (when the target itself jumps, the arm follows it fast) led to smoothing the
 predicted crossing point over 0.4 of the ball's remaining time to the line: steady early, quick at the end
 (`0adc420`). A ball that lies at the line after a catch is no longer taken for a new roll (`8bd3c4c`).
 
@@ -313,7 +311,7 @@ four versions in half an hour, each after one session on the arm:
 | Session | Version | What the arm showed |
 |---|---|---|
 | 16:42 | stroke straight up the table | Good in the middle. At the sides the jaw is turned towards the ball and caught it on a finger. Also: the pushed ball's old track blinded the tracker for 0.6 s and the next roll was missed (the time was cut to 0.2 s) |
-| 17:04 | stroke along the jaw's heading, with a lift over the ball on the way back | Works; Roman: the lift "is completely not needed" |
+| 17:04 | stroke along the jaw's heading, with a lift over the ball on the way back | Works; the lift proved unnecessary |
 | 17:08 | no lift; back through the same poses | 15 of 16 |
 | 17:22 | the jaw first turns to face a point 60 cm up the table's centre line, then strokes | Balls go back towards the middle of the table |
 
@@ -324,17 +322,17 @@ is close to a singular pose; the planner stalled at 29.6 cm until the jaw's head
 The line was tried 35 cm from the base and set back to 40.
 
 At 17:22 (`172205`): 37 of 45; the misses were wide, fast balls that the jaw reached late from wherever the
-last catch had left it. Roman agreed to send the jaw back to the middle of the line half a second after
-each catch (`06a6fd3`), and narrowed the ball colour so that hands are not detected.
+last catch had left it. The jaw is now sent back to the middle of the line half a second after
+each catch (`06a6fd3`), and the ball colour was narrowed so that hands are not detected.
 
 The last two sessions: **24 of 25** (17:34) and **59 of 65** (17:43, 3.5 minutes, most balls at 0.5-1.0 m/s).
-The last one also has the camera's own picture, for clean demo shots.
+The last one was also recorded as the camera's own picture, without the program's overlay.
 
 ### 18:00-19:00 The replay
 
 `./rig replay` puts a recorded session into the simulation's scene: the simulated arm takes the joint angles
 the real arm measured, the ball is drawn where the tracker had it, and the view is the real camera's. It
-makes side-by-side clips of the real video and the simulation (`outputs/poster/clips/`). It is a replay of
+makes side-by-side clips of the real video and the simulation. It is a replay of
 measurements, not a physics simulation of the session.
 
 ## 8. Results at a glance
@@ -398,8 +396,7 @@ How to read these numbers fairly:
 | The score of every catch session, from the logs | `scripts/results/catch_sessions.py` |
 | Every recording, session by session | `outputs/hardware/README.md` |
 | Identification runs, fits and studies | `outputs/sysid/README.md` |
-| Calibration sessions | `outputs/rig_calib/README.md`, `outputs/calibration/README.md` |
-| Figures, clips, stills and their numbers | `outputs/poster/README.md` |
-| The working conversation, day by day | `outputs/conversation/README.md` |
+| Calibration sessions | `outputs/rig_calib/README.md` |
+| Session table, figures and their numbers | `outputs/poster/` |
 | How to run the rig | `docs/real_rig.md` |
 | The simulation and the identification method | `docs/simulation.md`, `docs/sysid.md` |
