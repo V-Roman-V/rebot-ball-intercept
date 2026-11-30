@@ -13,6 +13,15 @@ With no option it opens a window if $DISPLAY is set, otherwise it serves on port
     MUJOCO_GL=egl .venv/bin/python scripts/sim/live_tracking.py --trials 5 --demo \
         --save outputs/demo_ball_tracking_forward.mp4 --no-realtime                     # demo video
     ... --latency 0.05 --noise 6 --fps 60                                               # realistic camera
+
+Throw the ball yourself (needs the window):
+
+    .venv/bin/python scripts/sim/live_tracking.py --throw
+
+The ball waits at the far end of the table. In the left picture, press the mouse where the ball should
+start, drag in the direction of the throw and release: a longer drag is a faster ball (0.3-1.5 m/s). A plain
+click rolls the ball from that point to the middle of the intercept line at 0.8 m/s. SPACE throws a random
+ball, q quits.
 """
 import argparse
 import os
@@ -191,6 +200,7 @@ def main():
     ap.add_argument("--save", default=None, help="write the composite view to this mp4")
     ap.add_argument("--trials", type=int, default=0, help="number of launches (0 = until Ctrl-C)")
     ap.add_argument("--demo", action="store_true", help="use the 5 launches of render_demo.py (cycled)")
+    ap.add_argument("--throw", action="store_true", help="throw each ball yourself with the mouse (opens the window)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--fps", type=float, default=60.0, help="camera frame rate")
     ap.add_argument("--latency", type=float, default=0.0, help="camera-to-tracker latency (s)")
@@ -202,12 +212,15 @@ def main():
     ap.add_argument("--no-overview", action="store_true", help="show only the external camera")
     a = ap.parse_args()
 
+    has_display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
+    if a.throw:
+        a.window = True
     if not (a.window or a.port or a.save):
-        if os.environ.get("DISPLAY"):
+        if has_display:
             a.window = True
         else:
             a.port = 8765
-    if a.window and not os.environ.get("DISPLAY"):
+    if a.window and not has_display:
         sys.exit("--window needs a display ($DISPLAY is empty). Use ssh -X, or --port 8765 and a browser.")
 
     runner = make_tracked(a.mode, width=a.width, height=a.height, fps=a.fps, latency=a.latency,
@@ -228,9 +241,56 @@ def main():
                                     macro_block_size=8)
     if a.window:
         cv2.namedWindow("ball tracking", cv2.WINDOW_NORMAL)
+        if a.throw:
+            cv2.setMouseCallback("ball tracking", lambda *e: on_mouse(*e))
 
     rng = np.random.default_rng(a.seed)
-    state = dict(trial=0, banner="", info={}, quit=False)
+    state = dict(trial=0, banner="", info={}, quit=False, title="", bcol=WHITE, press=None, throw=None, key=-1)
+
+    def on_mouse(event, x, y, flags, _):
+        if x >= a.width:                                   # only the camera picture (left) is the table
+            return
+        if event == cv2.EVENT_LBUTTONDOWN:
+            state["press"] = (x, y)
+        elif event == cv2.EVENT_LBUTTONUP and state["press"] is not None:
+            state["throw"], state["press"] = (state["press"], (x, y)), None
+
+    def thrown() -> Launch | None:
+        """The launch the user asked for since the last call, if any."""
+        if state["key"] == ord(" "):
+            state["key"] = -1
+            return Launch.random(rng, gate_x=env.gate_x)
+        if state["throw"] is None:
+            return None
+        (u0, v0), (u1, v1) = state["throw"]
+        state["throw"] = None
+        tr = runner.tracker
+        start = np.asarray(tr.pixel_to_world((u0, v0)), float)[:2]
+        start = np.array([np.clip(start[0], env.gate_x + 0.25, 1.0), np.clip(start[1], -0.30, 0.30)])
+        if np.hypot(u1 - u0, v1 - v0) < 10:                # a click: to the middle of the intercept line
+            d, speed = np.array([env.gate_x, 0.0]) - start, 0.8
+        else:
+            d = np.asarray(tr.pixel_to_world((u1, v1)), float)[:2] - start
+            speed = float(np.clip(2.0 * np.linalg.norm(d), 0.3, 1.5))
+        if d[0] >= -1e-3:                                  # dragged away from the arm: not a throw at it
+            return None
+        return Launch(x0=float(start[0]), y0=float(start[1]), speed=speed, heading=float(np.arctan2(d[1], -d[0])))
+
+    def wait_for_throw() -> Launch | None:
+        """The ball rests at the far end, the scene stays live, until the user throws (None: quit)."""
+        runner.reset(Launch(speed=0.0))
+        state.update(banner="drag in the left picture to throw   SPACE random   q quit",
+                     bcol=YELLOW, info={}, title="waiting for a throw")
+        t0 = time.perf_counter()
+        while not state["quit"]:
+            launch = thrown()
+            if launch is not None:
+                return launch
+            runner.step(on_frame)
+            lag = env.data.time - (time.perf_counter() - t0)
+            if lag > 0:
+                time.sleep(lag)
+        return None
 
     def on_frame(r, img, tc, truth):
         cam_view = draw_tracking(r, img, tc, truth, state["info"])
@@ -250,13 +310,20 @@ def main():
             stream.push(frame)
         if a.window:
             cv2.imshow("ball tracking", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-            if cv2.waitKey(1) & 0xFF in (27, ord("q")):
+            key = cv2.waitKey(1) & 0xFF
+            if key in (27, ord("q")):
                 state["quit"] = True
+            elif key != 255:
+                state["key"] = key
 
     try:
         k = 0
         while not state["quit"] and (a.trials == 0 or k < a.trials):
-            if a.demo:
+            if a.throw:
+                launch = wait_for_throw()
+                if launch is None:
+                    break
+            elif a.demo:
                 y0, yg, v = DEMO_LAUNCHES[k % len(DEMO_LAUNCHES)]
                 launch = Launch(y0=y0, speed=v, heading=float(np.arctan2(yg - y0, 0.95 - env.gate_x)))
             else:

@@ -17,6 +17,7 @@ vs ±2 cm). With a level gripper the fingers would sit above the ball, and it wo
 .venv/bin/python scripts/sim/render_demo.py --mode forward      # outputs/demo_ball_intercept_forward.mp4 (or --mode down)
 .venv/bin/python scripts/sim/eval_scripted.py --n 100 --mode forward
 .venv/bin/python scripts/sim/eval_tracked.py --n 100             # vision in the loop, sweep over camera rate/latency/noise
+.venv/bin/python scripts/sim/live_tracking.py --throw            # throw the ball yourself with the mouse (drag in the left picture)
 .venv/bin/python scripts/sim/live_tracking.py --window           # live tracking overlay (or --port 8765 to stream to a browser)
 .venv/bin/python -m mujoco.viewer --mjcf assets/rebot_b601_rs/mjcf/ball_intercept_scene.xml
 ```
