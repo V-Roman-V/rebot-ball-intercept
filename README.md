@@ -68,11 +68,11 @@ Expected last lines:
 `scripts/sim/eval_tracked.py --n 100` repeats it with the camera model and the tracker in the loop.
 
 **2. Real arm: the jaw at the ball for 210 of 236 rolls** (a few seconds). This needs the recorded
-catch logs (`catch_<time>.npz`, 38 MB for all sessions), which are supplied next to the code in the
-course submission and are not in this repository:
+catch logs (`catch_<time>.npz`, 38 MB for all sessions). They are not in the project's own git
+repository; in the course submission they are next to the code, in `results/records/hardware/`:
 
 ```bash
-.venv/bin/python scripts/results/catch_sessions.py <folder with the catch logs>
+.venv/bin/python scripts/results/catch_sessions.py ../results/records/hardware
 ```
 
 Expected last lines:
@@ -85,9 +85,18 @@ F  final seven sessions: 210 of 236 (89 %)
 Above them is one line per session of 28 Nov 2026. The score is the program's own: the middle of the
 jaw within 28 mm of where the tracked ball crossed the line. See *Known limits*.
 
-**3. Actuator identification: 0.40° → 0.22°.** `./rig sysid-fit <run> <run>` refits the two recorded
-runs of 28 Nov (about 17 minutes on 15 threads) and prints the table of joint errors on held-out
-motion. The fitted parameters in use are in `config/arm_dynamics.json`. [docs/sysid.md](docs/sysid.md)
+**3. Actuator identification: 0.40° → 0.22°** (a few seconds). Replays the two recorded
+identification runs of 28 Nov in the simulator, with the default and with the fitted parameters:
+
+```bash
+./rig sysid-fit ../results/records/sysid/20261128_143534 ../results/records/sysid/20261128_144040 \
+      --eval config/arm_dynamics.json --out /tmp/sysid_eval
+```
+
+Expected: a table of joint errors per motion. The two held-out motions (`multisine_A ... (val)`) read
+0.398 and 0.412 in the `mean` column for `nominal`, 0.238 and 0.206 for `fitted`: 0.40° → 0.22° on
+average. Without `--eval` the same command repeats the fit itself (about 17 minutes on 15 threads).
+[docs/sysid.md](docs/sysid.md)
 
 **4. Unit tests**, no hardware: `./rig test`.
 
@@ -103,6 +112,9 @@ motion. The fitted parameters in use are in `config/arm_dynamics.json`. [docs/sy
 | Not tested | Linux and Windows (the simulation scripts have no macOS-specific code; the camera server and CAN setup do); any other arm or camera |
 
 Hardware setup: [docs/real_rig.md](docs/real_rig.md).
+
+In the course submission the same facts, with what was and was not tested, are in
+`../environment/README.md`, and the recorded evidence is described in `../results/README.md`.
 
 ## Known limits
 
