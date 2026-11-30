@@ -18,10 +18,10 @@ Throw the ball yourself (needs the window):
 
     .venv/bin/python scripts/sim/live_tracking.py --throw
 
-The ball waits at the far end of the table. In the left picture, press the mouse where the ball should
-start, drag in the direction of the throw and release: a longer drag is a faster ball (0.3-1.5 m/s). A plain
-click rolls the ball from that point to the middle of the intercept line at 0.8 m/s. SPACE throws a random
-ball, q quits.
+The ball waits on the table. In the left picture, press the mouse where the ball should start (the ball
+jumps there), drag towards the arm and release. An arrow shows the throw and its speed: 2.5 m/s per metre
+of drag on the table, at most 1.5 m/s. Releasing near the start (below 0.3 m/s) or away from the arm throws
+nothing. SPACE throws a random ball, q quits. Throws are taken while the ball is at rest.
 """
 import argparse
 import os
@@ -42,6 +42,7 @@ from eaiproject.tracked_intercept import make_tracked  # noqa: E402
 # Same launches as scripts/sim/render_demo.py: (start y, crossing y at the intercept line, speed)
 DEMO_LAUNCHES = [(0.00, 0.00, 0.7), (0.20, -0.18, 0.8), (-0.22, 0.16, 0.9), (0.08, 0.22, 0.75), (-0.05, -0.20, 1.0)]
 
+THROW_GAIN, THROW_MIN, THROW_MAX = 2.5, 0.3, 1.5   # --throw: m/s per metre of drag on the table, slowest and fastest throw
 LOST_AFTER = 0.12   # s without a detection before the overlay stops drawing the extrapolated estimate
 
 # RGB colours (frames are RGB until written/shown)
@@ -245,55 +246,84 @@ def main():
             cv2.setMouseCallback("ball tracking", lambda *e: on_mouse(*e))
 
     rng = np.random.default_rng(a.seed)
-    state = dict(trial=0, banner="", info={}, quit=False, title="", bcol=WHITE, press=None, throw=None, key=-1)
+    state = dict(trial=0, banner="", info={}, quit=False, title="", bcol=WHITE, key=-1,
+                 waiting=False, start=None, cursor=(0, 0), launch=None)
+
+    def table_point(u, v) -> np.ndarray:
+        return np.asarray(runner.tracker.pixel_to_world((u, v)), float)[:2]
+
+    def aim():
+        """The throw the current drag would give: (speed in m/s, direction on the table, ok to launch)."""
+        d = table_point(*state["cursor"]) - state["start"]
+        n = float(np.linalg.norm(d))
+        speed = min(THROW_GAIN * n, THROW_MAX)
+        return speed, d / max(n, 1e-9), speed >= THROW_MIN and d[0] < 0
 
     def on_mouse(event, x, y, flags, _):
-        if x >= a.width:                                   # only the camera picture (left) is the table
+        if not state["waiting"]:                           # a ball is rolling: wait for it
             return
-        if event == cv2.EVENT_LBUTTONDOWN:
-            state["press"] = (x, y)
-        elif event == cv2.EVENT_LBUTTONUP and state["press"] is not None:
-            state["throw"], state["press"] = (state["press"], (x, y)), None
+        x = min(x, a.width - 1)                            # the camera picture (left) is the table
+        if event == cv2.EVENT_LBUTTONDOWN:                 # the ball goes under the cursor
+            w = table_point(x, y)
+            on_table = np.array([np.clip(w[0], env.gate_x + 0.20, 1.0), np.clip(w[1], -0.30, 0.30)])   # clear of the rails
+            if np.linalg.norm(on_table - w) > 0.05:        # pressed off the table or next to the arm
+                return
+            state["start"] = on_table
+            state["cursor"] = (x, y)
+            runner.reset(Launch(x0=float(state["start"][0]), y0=float(state["start"][1]), speed=0.0))
+        elif state["start"] is None:
+            return
+        elif event == cv2.EVENT_MOUSEMOVE:
+            state["cursor"] = (x, y)
+        elif event == cv2.EVENT_LBUTTONUP:
+            state["cursor"] = (x, y)
+            speed, d, ok = aim()
+            if ok:
+                state["launch"] = Launch(x0=float(state["start"][0]), y0=float(state["start"][1]), speed=speed,
+                                         heading=float(np.arctan2(d[1], -d[0])))
+            state["start"] = None                          # back at the ball, too slow, or away from the arm: no throw
 
-    def thrown() -> Launch | None:
-        """The launch the user asked for since the last call, if any."""
-        if state["key"] == ord(" "):
-            state["key"] = -1
-            return Launch.random(rng, gate_x=env.gate_x)
-        if state["throw"] is None:
-            return None
-        (u0, v0), (u1, v1) = state["throw"]
-        state["throw"] = None
-        tr = runner.tracker
-        start = np.asarray(tr.pixel_to_world((u0, v0)), float)[:2]
-        start = np.array([np.clip(start[0], env.gate_x + 0.25, 1.0), np.clip(start[1], -0.30, 0.30)])
-        if np.hypot(u1 - u0, v1 - v0) < 10:                # a click: to the middle of the intercept line
-            d, speed = np.array([env.gate_x, 0.0]) - start, 0.8
+    def draw_aim(img):
+        """The drag as an arrow from the ball, with the speed it would give."""
+        if state["start"] is None:
+            return
+        speed, d, ok = aim()
+        p0 = P(runner.tracker.world_to_pixel(state["start"])[0])
+        col = GREEN if ok else (150, 150, 150)
+        cv2.arrowedLine(img, p0, state["cursor"], col, 2, cv2.LINE_AA, tipLength=0.15)
+        if ok:
+            label = f"{speed:.2f} m/s"
+        elif d[0] >= 0 and speed >= THROW_MIN:
+            label = "throw towards the arm"
         else:
-            d = np.asarray(tr.pixel_to_world((u1, v1)), float)[:2] - start
-            speed = float(np.clip(2.0 * np.linalg.norm(d), 0.3, 1.5))
-        if d[0] >= -1e-3:                                  # dragged away from the arm: not a throw at it
-            return None
-        return Launch(x0=float(start[0]), y0=float(start[1]), speed=speed, heading=float(np.arctan2(d[1], -d[0])))
+            label = f"below {THROW_MIN:.1f} m/s: release cancels"
+        text(img, label, (min(state["cursor"][0] + 12, img.shape[1] - 9 * len(label) - 4), max(state["cursor"][1] - 8, 160)), col, 0.5, 1)
 
     def wait_for_throw() -> Launch | None:
-        """The ball rests at the far end, the scene stays live, until the user throws (None: quit)."""
+        """The ball rests on the table, the scene stays live, until the user throws (None: quit)."""
         runner.reset(Launch(speed=0.0))
-        state.update(banner="drag in the left picture to throw   SPACE random   q quit",
-                     bcol=YELLOW, info={}, title="waiting for a throw")
-        t0 = time.perf_counter()
-        while not state["quit"]:
-            launch = thrown()
-            if launch is not None:
-                return launch
-            runner.step(on_frame)
-            lag = env.data.time - (time.perf_counter() - t0)
-            if lag > 0:
-                time.sleep(lag)
-        return None
+        state.update(banner="press on the table (left) and drag towards the arm   SPACE random   q quit",
+                     bcol=YELLOW, info={}, title="waiting for a throw", waiting=True, launch=None, start=None, key=-1)
+        t0 = time.perf_counter() - env.data.time
+        try:
+            while not state["quit"]:
+                if state["key"] == ord(" "):
+                    return Launch.random(rng, gate_x=env.gate_x)
+                if state["launch"] is not None:
+                    return state["launch"]
+                runner.step(on_frame)
+                lag = env.data.time - (time.perf_counter() - t0)
+                if lag > 0:
+                    time.sleep(lag)
+                elif lag < -0.5:                           # the ball was put down again (time restarted)
+                    t0 = time.perf_counter() - env.data.time
+            return None
+        finally:
+            state.update(waiting=False, start=None)
 
     def on_frame(r, img, tc, truth):
         cam_view = draw_tracking(r, img, tc, truth, state["info"])
+        draw_aim(cam_view)
         if ov is not None:
             ov.update_scene(env.data, "overview")
             o = ov.render().copy()
