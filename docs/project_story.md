@@ -32,8 +32,8 @@ same task runs in a MuJoCo simulation.
 "Jaw at the ball" means: when the ball crossed the line, the middle of the jaw was within 28 mm of it (half
 the open jaw). It is the score the program prints. It does not say the ball stayed in the gripper.
 
-Paths under `outputs/` name the recorded data. That folder is not in the project's git repository (camera
-frames show people). In the course submission the same files are under `results/`: `outputs/hardware`,
+Paths under `outputs/` name the recorded data. That folder is not in the project's git repository (recorded
+data, not needed to run the code). In the course submission the same files are under `results/`: `outputs/hardware`,
 `outputs/sysid` and `outputs/rig_calib` are `results/records/hardware`, `sysid` and `rig_calib`, and
 `outputs/poster` is `results/derived`.
 
@@ -45,7 +45,7 @@ Taken from the commit authors and the team's own account.
 |---|---|---|
 | Abdullah Sohail | The MuJoCo environment, the scripted interception policy, the ball tracker and the first real-rig scripts | The initial commit `8e59fc7` (22 Nov, 125 files), which is also branch `main` |
 | Artem Voronov | Actuator system identification: excitation motions, logging at 200 Hz, the simulator replay and the CMA-ES fit | Commits `f3fc9be`, `bd272bf`, `5810b61` (25 Nov), branch `sysid`, pull request #1 |
-| Konstantin Smirnov | The course worksheets and the table markers | No commits |
+| Konstantin Smirnov | Help with the experiments | No commits |
 | Roman Voronov | The real arm: camera-to-arm calibration, the launcher, control of the motors, the real-time planner, the sessions on the rig | Everything else on branch `real-rig` (78 of its 82 commits) |
 
 `real-rig` is the project's working branch. It has not been pushed; `main` still holds only the initial

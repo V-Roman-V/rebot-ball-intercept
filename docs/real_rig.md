@@ -371,7 +371,7 @@ small shift away from the camera (about the hop's height), not as a change of he
    the camera; a ball on a pen dot and the corner touches also test the map in the arm frame.
    Pass: mean error < 5 mm for every camera position, no systematic shift between them.
 
-`outputs/` is not in git, and its camera frames can show people: copy only the reports, the CSV
+`outputs/` is not in git (recorded data, not needed to run the code): copy the reports, the CSV
 and the screenshots you need.
 
 ## Troubleshooting

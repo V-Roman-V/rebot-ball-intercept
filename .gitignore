@@ -5,7 +5,7 @@ __pycache__/
 *.egg-info/
 
 # Generated data: calibration results, logs, camera frames, rendered videos.
-# Camera frames can show people in the lab, so never commit outputs/.
+# Recorded data: many temporary and some large files, not needed to run the code.
 outputs/
 
 # OS / editors

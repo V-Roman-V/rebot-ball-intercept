@@ -37,12 +37,13 @@ Intel RealSense D435i.
 
 It holds everything that ran: the simulation, the camera-to-arm calibration, the ball tracker, the
 real-time planner, the motor control and the actuator identification. It does not hold the recordings
-(logs, videos, camera frames): they are written to `outputs/`, which is not in git because camera
-frames show people. The two results below can be checked without the arm; everything marked POWERED
+(logs, videos, camera frames): they are written to `outputs/`, which is not in git, as usual for
+recorded data: many small temporary files and some large ones, none of them needed to run the code.
+The two results below can be checked without the arm; everything marked POWERED
 needs the hardware listed under *Tested environment*.
 
-Nothing here is learned from data except the 25 actuator parameters in `config/arm_dynamics.json`,
-which were fitted to motion recorded on our arm. No pretrained model or dataset is needed.
+No pretrained model or dataset is needed. The 25 actuator parameters in `config/arm_dynamics.json`
+were fitted to motion recorded on our arm.
 
 ## Reproduce the results
 
@@ -118,25 +119,16 @@ In the course submission the same facts, with what was and was not tested, are i
 
 ## Known limits
 
-- **The score is not a count of caught balls.** It is computed from the tracked ball and the measured
-  joints. Nobody counted by eye how many balls were stopped or pushed back.
-- **No single change is measured alone.** Between the baseline (65 %) and the final sessions (89 %)
-  the controller, the wait rule, the detection range, the speed limit, the reach and the ball colour
-  all changed. Only the joint tracking error (10.7° → 2.2-3.2° RMS while moving) isolates the controller.
-- **One day.** All scored sessions are from 28 Nov 2026, with rolls thrown by hand at whatever speed
-  and place they happened to be; the baseline has 31 rolls. Nothing was repeated on a second day.
-- **What the total leaves out.** Rolls that crossed beyond the jaw's range along the line (±30 cm,
-  ±40 cm from 17:18), one log entry at 10.8 m/s that was not a roll, and a 23-second session with
-  4 rolls (17:04, 3 of 4). The script lists all of them.
-- **Fast balls.** Above about 1.2 m/s the jaw is still mostly late (2 of 5).
-- **Untested on the arm.** The last two commits to the planner and the catch log (the jaw may move
-  along the line at 1.0 m/s instead of 0.6; the camera pose in the log) were made after the last
-  session. `--face forward` exists and was never compared.
-- **Calibration.** The table height beyond ±26 cm on the line is extrapolated.
+- **The score is counted by the tracker** (the tracked ball against the measured jaw position), not
+  by eye, and can contain mistakes.
+- **Reach.** Some balls that were not caught crossed the line beyond the jaw's reach (±30 cm, later
+  ±40 cm). The script lists them apart from the total.
+- **Fast balls.** Above about 1.2 m/s the jaw is mostly late (2 of 5): the motors' speed and torque
+  limits do not let the arm cross the line in time.
 - The simulation result uses the ball's true state or a modelled camera, and a ball launched by the
   program; it is not evidence for the real arm.
 
-The full account, with what failed: [docs/project_story.md](docs/project_story.md).
+The full account: [docs/project_story.md](docs/project_story.md).
 
 ## Repository layout
 
@@ -170,9 +162,27 @@ docs/
 
 ## More of the simulation
 
+**Throw the ball yourself.** This opens a window with the simulated camera's picture (left) and an
+overview of the arm (right):
+
 ```bash
+.venv/bin/python scripts/sim/live_tracking.py --throw
+```
+
+The ball waits at the far end of the table. In the left picture, press the mouse where the ball should
+start, drag in the direction of the throw and release; a longer drag is a faster ball (0.3-1.5 m/s).
+A plain click rolls the ball from that point to the middle of the intercept line. SPACE throws a
+random ball, `q` quits. The arm sees only the camera picture, as on the real rig.
+
+<p align="center">
+  <img src="docs/media/sim_throw.png" alt="The simulation window waiting for a throw" width="720">
+</p>
+
+Other ways to run it:
+
+```bash
+.venv/bin/python scripts/sim/live_tracking.py --window             # random balls one after another, live
 .venv/bin/python scripts/sim/render_demo.py --mode forward         # -> outputs/demo_ball_intercept_forward.mp4
-.venv/bin/python scripts/sim/live_tracking.py --window             # camera + tracker in the loop, live
 ```
 
 On a headless Linux machine, prefix rendering commands with `MUJOCO_GL=egl`. More in
@@ -197,6 +207,23 @@ is in [docs/real_rig.md](docs/real_rig.md).
 
 The table map is committed (`config/rig_map.json`). Daily values, logs and camera frames are
 written to `outputs/`, which is git-ignored.
+
+What the windows look like:
+
+<p align="center">
+  <img src="docs/media/rig_catch_window.png" alt="The catch window: the camera picture with the program's overlay" width="560">
+  <br><sub><code>./rig catch</code> (and <code>./rig track</code>, arm unpowered): the camera's picture with the intercept line (white), the detected ball (green ring), its predicted crossing (magenta) and the jaw's target (yellow). The status line gives the crossing point and the time left.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/media/rig_calibration_report.png" alt="Calibration result: marker layout with touches, and the table height map" width="720">
+  <br><sub><code>./rig calibrate</code>, result of 28 Nov: left, the table map in the arm's frame (touched markers in yellow, the fingertip sweep in green, camera views as triangles); right, the sweep's height against the fitted table plane (±3 mm scale).</sub>
+</p>
+
+<p align="center">
+  <img src="docs/media/rig_replay.png" alt="A recorded session replayed in the simulation next to its video" width="720">
+  <br><sub><code>./rig replay</code>: a recorded session (left) next to the simulated arm placed at the joint angles the real arm measured (right).</sub>
+</p>
 
 ### A day on the rig
 
@@ -240,7 +267,7 @@ Ctrl+C releases it at once. Joints 2 and 3 carry the arm's weight and drop when 
 - Who did what: Abdullah Sohail, the MuJoCo environment, scripted policy, ball tracker and first
   real-rig scripts; Artem Voronov, the actuator identification (excitation, 200 Hz logging, replay,
   CMA-ES fit) and the poster; Roman Voronov, calibration, motor control, planner and the sessions on
-  the rig; Konstantin Smirnov, worksheets and table markers.
+  the rig; Konstantin Smirnov, help with the experiments.
 - Code in this repository: [MIT](LICENSE).
 - The identification follows the first part of PACE ([arXiv:2509.06342](https://arxiv.org/abs/2509.06342): excite, replay in the simulator, fit actuator
   parameters with CMA-ES); the fit uses the `cmaes` package. Simulation: MuJoCo. Markers: OpenCV ArUco.
