@@ -1,4 +1,6 @@
-# reBot ball interception
+# Team07 — RoboGoalKeeper: Predictive Ball Interception on a 6-DoF Arm
+
+ROB7103/8103, Autumn 2026. Roman Voronov · Artem Voronov · Konstantin Smirnov · Muhammad Abdullah Sohail
 
 A 6-DoF robot arm that blocks a ball rolled toward it down a table. A fixed camera tracks the ball,
 the arm predicts where it will cross an intercept line, and moves its open gripper there so the ball
@@ -26,6 +28,99 @@ Intel RealSense D435i.
 | Actuator system identification (chirps on the real arm, CMA-ES fit of the sim's joint parameters) | ✅ two clean runs and a fit, 28 Nov 2026: joint error on held-out motion 0.40° → 0.22°; the fitted model drives the controller's feed-forward torque |
 | Powered: interception of a rolled ball (MIT mode: smooth reference + model feed-forward; optional push back) | ✅ 28 Nov 2026: the jaw within its ±28 mm catch width for 210 of 236 rolls inside its reach over the last seven sessions (best 24 of 25); rolls faster than 1.2 m/s are still mostly missed. [The story](docs/project_story.md) |
 
+## What this repository is, and what it is not
+
+It holds everything that ran: the simulation, the camera-to-arm calibration, the ball tracker, the
+real-time planner, the motor control and the actuator identification. It does not hold the recordings
+(logs, videos, camera frames): they are written to `outputs/`, which is not in git because camera
+frames show people. The two results below can be checked without the arm; everything marked POWERED
+needs the hardware listed under *Tested environment*.
+
+Nothing here is learned from data except the 25 actuator parameters in `config/arm_dynamics.json`,
+which were fitted to motion recorded on our arm. No pretrained model or dataset is needed.
+
+## Reproduce the results
+
+Setup (Python 3.12, about 2 minutes, no hardware):
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+**1. Simulation: 100 of 100 balls intercepted** (about 10 s):
+
+```bash
+.venv/bin/python scripts/sim/eval_scripted.py --n 100
+```
+
+Expected last lines:
+
+```
+[forward] ball in gripper (stopped at palm) 100/100, lowest fingertip point 11.4 mm
+[forward] passed between fingers 100/100, clean (no fingertip contact) 100/100, trials with arm hitting table/rails 0/100
+```
+
+`scripts/sim/eval_tracked.py --n 100` repeats it with the camera model and the tracker in the loop.
+
+**2. Real arm: the jaw at the ball for 210 of 236 rolls** (a few seconds). This needs the recorded
+catch logs (`catch_<time>.npz`, 38 MB for all sessions), which are supplied next to the code in the
+course submission and are not in this repository:
+
+```bash
+.venv/bin/python scripts/results/catch_sessions.py <folder with the catch logs>
+```
+
+Expected last lines:
+
+```
+B  baseline: 20 of 31 (65 %)
+F  final seven sessions: 210 of 236 (89 %)
+```
+
+Above them is one line per session of 28 Nov 2026. The score is the program's own: the middle of the
+jaw within 28 mm of where the tracked ball crossed the line. See *Known limits*.
+
+**3. Actuator identification: 0.40° → 0.22°.** `./rig sysid-fit <run> <run>` refits the two recorded
+runs of 28 Nov (about 17 minutes on 15 threads) and prints the table of joint errors on held-out
+motion. The fitted parameters in use are in `config/arm_dynamics.json`. [docs/sysid.md](docs/sysid.md)
+
+**4. Unit tests**, no hardware: `./rig test`.
+
+## Tested environment
+
+| | |
+|---|---|
+| Computer | Apple-silicon Mac, macOS 27.2, Python 3.12.14 |
+| Packages | pinned in `requirements.txt` (MuJoCo 4.0.1, NumPy 2.5.5, OpenCV 5.1.0, SciPy 1.18.1, python-can 4.6.1) |
+| Arm | Seeed Studio reBot Arm B601-RS, RobStride motors, PEAK PCAN-USB adapter with the PCBUSB library |
+| Camera | Intel RealSense D435i on USB 3, colour stream 640×480 at 60 fps |
+| Tested | simulation, unit tests and every `./rig` task on this Mac |
+| Not tested | Linux and Windows (the simulation scripts have no macOS-specific code; the camera server and CAN setup do); any other arm or camera |
+
+Hardware setup: [docs/real_rig.md](docs/real_rig.md).
+
+## Known limits
+
+- **The score is not a count of caught balls.** It is computed from the tracked ball and the measured
+  joints. Nobody counted by eye how many balls were stopped or pushed back.
+- **No single change is measured alone.** Between the baseline (65 %) and the final sessions (89 %)
+  the controller, the wait rule, the detection range, the speed limit, the reach and the ball colour
+  all changed. Only the joint tracking error (10.7° → 2.2-3.2° RMS while moving) isolates the controller.
+- **One day.** All scored sessions are from 28 Nov 2026, with rolls thrown by hand at whatever speed
+  and place they happened to be; the baseline has 31 rolls. Nothing was repeated on a second day.
+- **What the total leaves out.** Rolls that crossed beyond the jaw's range along the line (±30 cm,
+  ±40 cm from 17:18), one log entry at 10.8 m/s that was not a roll, and a 23-second session with
+  4 rolls (17:04, 3 of 4). The script lists all of them.
+- **Fast balls.** Above about 1.2 m/s the jaw is still mostly late (2 of 5).
+- **Untested on the arm.** The last two commits to the planner and the catch log (the jaw may move
+  along the line at 1.0 m/s instead of 0.6; the camera pose in the log) were made after the last
+  session. `--face forward` exists and was never compared.
+- **Calibration.** The table height beyond ±26 cm on the line is extrapolated.
+- The simulation result uses the ball's true state or a modelled camera, and a ball launched by the
+  program; it is not evidence for the real arm.
+
+The full account, with what failed: [docs/project_story.md](docs/project_story.md).
+
 ## Repository layout
 
 ```
@@ -45,24 +140,20 @@ scripts/
   sysid/                        collect.py (real arm or --sim), fit.py -> sim_params.json, fake_can_test.py (README.md)
   sim/                          render_demo, eval_scripted, eval_tracked, live_tracking
   real/                         the ./rig tasks (calibrate, check, track, move, catch, ...), camera server
+  results/                      catch_sessions.py: the score of every recorded catch session
 config/rig_map.json             the table map (written by ./rig calibrate)
 rig                             launcher for the real rig: ./rig help
 assets/rebot_b601_rs/           arm model (MJCF/URDF/meshes) from Seeed + our scene XML
 docs/
   simulation.md                 sim details, env API, results
   real_rig.md                   hardware setup, calibration, powered runs, troubleshooting
+  sysid.md                      actuator identification: collecting runs and fitting
+  project_story.md              what was done, in order, with numbers and failures
 ```
 
-## Quick start (simulation)
-
-Python 3.12. The simulation needs no hardware.
+## More of the simulation
 
 ```bash
-git clone https://github.com/AbdullahSohail15/rebot-ball-intercept.git
-cd rebot-ball-intercept
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-
-.venv/bin/python scripts/sim/eval_scripted.py --n 20               # scripted policy, random launches
 .venv/bin/python scripts/sim/render_demo.py --mode forward         # -> outputs/demo_ball_intercept_forward.mp4
 .venv/bin/python scripts/sim/live_tracking.py --window             # camera + tracker in the loop, live
 ```
@@ -179,7 +270,14 @@ Ctrl+C releases it at once. Joints 2 and 3 carry the arm's weight and drop when 
 
 ## Credits and licenses
 
+- Who did what: Abdullah Sohail, the MuJoCo environment, scripted policy, ball tracker and first
+  real-rig scripts; Artem Voronov, the actuator identification (excitation, 200 Hz logging, replay,
+  CMA-ES fit) and the poster; Roman Voronov, calibration, motor control, planner and the sessions on
+  the rig; Konstantin Smirnov, worksheets and table markers. Roman's part was written with an AI
+  coding assistant (Claude Code); those commits carry a `Co-Authored-By` line.
 - Code in this repository: [MIT](LICENSE).
+- The identification follows the first part of PACE ([arXiv:2509.06342](https://arxiv.org/abs/2509.06342): excite, replay in the simulator, fit actuator
+  parameters with CMA-ES); the fit uses the `cmaes` package. Simulation: MuJoCo. Markers: OpenCV ArUco.
 - Arm model (MJCF, URDF, meshes): [Seeed-Projects/reBot-DevArm](https://github.com/Seeed-Projects/reBot-DevArm)
   and the RS digital-twin repositories listed in `assets/rebot_b601_rs/source.json`, under
   CERN-OHL-W-2.0 (`assets/rebot_b601_rs/LICENSE_reBot-DevArm`). Wrist-camera assets keep their own

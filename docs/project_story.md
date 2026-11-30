@@ -32,6 +32,9 @@ same task runs in a MuJoCo simulation.
 "Jaw at the ball" means: when the ball crossed the line, the middle of the jaw was within 28 mm of it (half
 the open jaw). It is the score the program prints. It does not say the ball stayed in the gripper.
 
+Paths under `outputs/` name the recorded data. That folder is not in git (camera frames show people); in
+the course submission the same files are under `results/`.
+
 ## 2. Who did what
 
 Taken from the commit authors and from what Roman said during the work.
@@ -40,6 +43,7 @@ Taken from the commit authors and from what Roman said during the work.
 |---|---|---|
 | Abdullah Sohail | The MuJoCo environment, the scripted interception policy, the ball tracker and the first real-rig scripts | The initial commit `8e59fc7` (22 Nov, 125 files), which is also branch `main` |
 | Artem Voronov | Actuator system identification: excitation motions, logging at 200 Hz, the simulator replay and the CMA-ES fit | Commits `f3fc9be`, `bd272bf`, `5810b61` (25 Nov), branch `sysid`, pull request #1 |
+| Konstantin Smirnov | The course worksheets and the table markers | No commits |
 | Roman Voronov | The real arm: camera-to-arm calibration, the launcher, control of the motors, the real-time planner, the sessions on the rig | Everything else on branch `real-rig` (78 of its 82 commits) |
 
 Roman worked with an AI coding assistant (Claude Code) throughout: he ran the rig, said what he saw and
@@ -386,13 +390,12 @@ How to read these numbers fairly:
 - Whether joint 1's real stop comes before 160 degrees is unknown.
 - No session measures how much each change gave on its own, and none repeats a result on a second day.
 - Balls faster than about 1.2 m/s are still mostly missed (2 of 5).
-- The branch is not pushed; `config/rig_map.json` (the map of 28 Nov) is an uncommitted change.
 
 ## 11. Where things are
 
 | For | Look in |
 |---|---|
-| A map of the archive | `HANDOFF.md` |
+| The score of every catch session, from the logs | `scripts/results/catch_sessions.py` |
 | Every recording, session by session | `outputs/hardware/README.md` |
 | Identification runs, fits and studies | `outputs/sysid/README.md` |
 | Calibration sessions | `outputs/rig_calib/README.md`, `outputs/calibration/README.md` |
