@@ -253,4 +253,4 @@ Ctrl+C releases it at once. Joints 2 and 3 carry the arm's weight and drop when 
 
 ## AI disclosure
 
-We used Claude Code (Anthropic) for brainstorming ideas and for implementing the code.
+We used help of Claude Code (Anthropic) for brainstorming ideas and for implementing the code.
