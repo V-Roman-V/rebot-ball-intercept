@@ -15,6 +15,11 @@ Intel RealSense D435i.
   <br><sub>Simulation: overview, close-up at the intercept line, top view (<a href="docs/media/sim_demo_forward.mp4">mp4</a>)</sub>
 </p>
 
+<p align="center">
+  <img src="docs/media/real_catch.gif" alt="The real arm blocking and pushing back four rolled balls, seen by the overhead camera" width="480">
+  <br><sub>Real arm, 28 Nov 2026 (session 17:43): four rolls in a row at 0.6-0.8 m/s, as the tracking camera sees them. The jaw meets the ball at the line, pushes it back and returns to the middle. Real time.</sub>
+</p>
+
 ## Status
 
 | part | state |
