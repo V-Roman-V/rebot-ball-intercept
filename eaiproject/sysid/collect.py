@@ -327,7 +327,7 @@ def git_hash() -> str:
 def base_meta(args, sim: bool, link: str) -> dict:
     return {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "sim" if sim else "real", "link": link,
             "host": platform.platform(), "python": sys.version.split()[0], "git": git_hash(),
-            "argv": sys.argv, "rate_hz": args.rate, "fmax_hz": args.fmax, "scale": args.scale,
+            "argv": [Path(sys.argv[0]).name, *sys.argv[1:]], "rate_hz": args.rate, "fmax_hz": args.fmax, "scale": args.scale,
             "speed": getattr(args, "speed", 1.0)}
 
 
