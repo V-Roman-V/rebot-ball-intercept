@@ -45,7 +45,7 @@ Taken from the commit authors and the team's own account.
 |---|---|---|
 | Abdullah Sohail | The MuJoCo environment, the scripted interception policy, the ball tracker and the first real-rig scripts | The initial commit `8e59fc7` (22 Nov, 125 files), which is also branch `main` |
 | Artem Voronov | Actuator system identification: excitation motions, logging at 200 Hz, the simulator replay and the CMA-ES fit | Commits `f3fc9be`, `bd272bf`, `5810b61` (25 Nov), branch `sysid`, pull request #1 |
-| Konstantin Smirnov | Help with the experiments | No commits |
+| Konstantin Smirnov | Filling in the project worksheets, preparing the ArUco markers, helping with the experiments on the rig | No commits |
 | Roman Voronov | The real arm: camera-to-arm calibration, the launcher, control of the motors, the real-time planner, the sessions on the rig | Everything else on branch `real-rig` (78 of its 82 commits) |
 
 `real-rig` is the project's working branch. It has not been pushed; `main` still holds only the initial

@@ -169,13 +169,14 @@ overview of the arm (right):
 .venv/bin/python scripts/sim/live_tracking.py --throw
 ```
 
-The ball waits at the far end of the table. In the left picture, press the mouse where the ball should
-start, drag in the direction of the throw and release; a longer drag is a faster ball (0.3-1.5 m/s).
-A plain click rolls the ball from that point to the middle of the intercept line. SPACE throws a
-random ball, `q` quits. The arm sees only the camera picture, as on the real rig.
+The ball waits on the table. In the left picture, press the mouse on the table where the ball should
+start (the ball jumps there), drag towards the arm and release. An arrow shows the throw and its
+speed while you drag: a longer drag is a faster ball, up to 1.5 m/s. Bringing the mouse back to the
+ball (below 0.3 m/s) or dragging away from the arm throws nothing. SPACE throws a random ball, `q`
+quits. The arm sees only the camera picture, as on the real rig.
 
 <p align="center">
-  <img src="docs/media/sim_throw.png" alt="The simulation window waiting for a throw" width="720">
+  <img src="docs/media/sim_throw.png" alt="The simulation window while a throw is aimed with the mouse" width="720">
 </p>
 
 Other ways to run it:
@@ -267,7 +268,8 @@ Ctrl+C releases it at once. Joints 2 and 3 carry the arm's weight and drop when 
 - Who did what: Abdullah Sohail, the MuJoCo environment, scripted policy, ball tracker and first
   real-rig scripts; Artem Voronov, the actuator identification (excitation, 200 Hz logging, replay,
   CMA-ES fit) and the poster; Roman Voronov, calibration, motor control, planner and the sessions on
-  the rig; Konstantin Smirnov, help with the experiments.
+  the rig; Konstantin Smirnov, filling in the project worksheets, preparing the ArUco markers and
+  helping with the experiments on the rig.
 - Code in this repository: [MIT](LICENSE).
 - The identification follows the first part of PACE ([arXiv:2509.06342](https://arxiv.org/abs/2509.06342): excite, replay in the simulator, fit actuator
   parameters with CMA-ES); the fit uses the `cmaes` package. Simulation: MuJoCo. Markers: OpenCV ArUco.
