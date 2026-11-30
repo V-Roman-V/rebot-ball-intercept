@@ -386,6 +386,7 @@ and the screenshots you need.
 | `the camera server did not switch` | `./rig camera stop`, then the task again |
 | small markers not detected, or flickering | too small or too edge-on in the image: move the camera closer or higher, or `./rig camera hd` before the views step |
 | ball not found | tune the colour: `./rig calibrate --step ball` (drag a box around the ball) |
+| in `catch` the arm turns slow and jerky after a while; the log shows ticks of about 100 ms instead of 18 | macOS throttles a program whose window is not in front. Keep the catch window on top and uncovered for the whole session; do not switch to another app while the arm is powered |
 | the standing arm buzzes in `catch` | the damping gain on a noisy velocity reading: lower `HOLD_KD` in `eaiproject/arm.py`, or `--control position` |
 
 ## Protocol notes
