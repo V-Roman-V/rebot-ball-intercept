@@ -213,7 +213,8 @@ model torque makes the simulated arm follow a smooth motion exactly, exposed the
 **A session that went wrong.** The first session with model feed-forward was worse than before: more
 jerk, slower, 12 of 17. The log showed that after 33 seconds the control loop fell from 57 to about 10 Hz,
 and the code capped the reference's time step at 40 ms, so the reference ran at 40 % of real speed. The
-cap was replaced by the real elapsed time. Why the loop slowed is unknown; it did not happen again.
+cap was replaced by the real elapsed time. The loop slowed because macOS throttles a program whose
+window is not in front on the screen; the catch window has to stay on top during a session.
 
 **Result.** From the next session on the controller followed its reference within 2.2-3.2 deg in every
 session (`outputs/poster/fig_tracking_error.png`, `fig_one_move_before_after.png`).
@@ -317,7 +318,6 @@ hand at whatever speed and place they happened to be, and the score is the track
 - The option that keeps the jaw facing straight up the table (`--face forward`) was never compared with
   the default on the rig, and the last increase of the jaw's speed along the line (0.6 to 1.0 m/s) was
   made after the final session.
-- The cause of the single 10 Hz episode is unknown.
 
 ## 16. Where things are
 
